@@ -99,6 +99,7 @@ DialogView {
         case 6: item = controllerMappingChange; break;
         case 7: item = firstRemoteFocusableItem(); break;
         case 8: item = profile; break;
+        case 9: item = mouseKeyboard.firstItem; break;
         }
         if (item)
             item.forceActiveFocus(Qt.TabFocusReason);
@@ -114,6 +115,7 @@ DialogView {
         case 6: return controllersFlick;
         case 7: return remoteFlick;
         case 8: return configFlick;
+        case 9: return mouseKeyboard.flick;
         default: return null;
         }
     }
@@ -417,6 +419,14 @@ DialogView {
                     source: "qrc:/icons/r1.svg"
                     visible: bar.currentIndex == 7
                 }
+            }
+
+            TabButton {
+                // The Windows launcher covers these; macOS has no launcher
+                id: mouseTab
+                text: qsTr("Mouse")
+                focusPolicy: Qt.NoFocus
+                Component.onCompleted: if (Qt.platform.os !== "osx") Qt.callLater(() => bar.removeItem(mouseTab))
             }
         }
 
@@ -3071,6 +3081,10 @@ DialogView {
                         }
                     }
                 }
+            }
+
+            MouseKeyboardTab {
+                id: mouseKeyboard
             }
         }
 

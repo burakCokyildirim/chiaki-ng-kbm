@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
 
 #include <streamsession.h>
+#include <kbmsettings.h>
 #include <settings.h>
 #include <controllermanager.h>
 
@@ -569,7 +570,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		// (HKCU\Software\Chiaki\Chiaki\settings), with no UI of their own.
 		QSettings ml(QStringLiteral("Chiaki"), QStringLiteral("Chiaki"));
 		mouse_look_active = ml.value("settings/mouselook_enabled", true).toBool();
-		mouse_look_sensitivity = std::clamp(ml.value("settings/mouselook_sensitivity", 1.0).toDouble(), 0.05, 20.0);
+		mouse_look_sensitivity = std::clamp(ml.value("settings/mouselook_sensitivity", KBM_DEFAULT_SENSITIVITY).toDouble(), 0.05, 20.0);
 		mouse_look_deadzone = std::clamp(ml.value("settings/mouselook_deadzone", 0.20).toDouble(), 0.0, 0.9);
 		mouse_look_curve = std::clamp(ml.value("settings/mouselook_curve", 0.8).toDouble(), 0.2, 3.0);
 		mouse_look_smoothing = std::clamp(ml.value("settings/mouselook_smoothing", 0.4).toDouble(), 0.0, 0.95);

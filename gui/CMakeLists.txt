@@ -26,6 +26,8 @@ set(SOURCE_FILES
 	src/discoverymanager.cpp
 	include/streamsession.h
 	src/streamsession.cpp
+	include/kbmsettings.h
+	src/kbmsettings.cpp
 	include/mouselook_win.h
 	src/mouselook_win.cpp
 	include/sessionlog.h
@@ -162,3 +164,9 @@ install(TARGETS chiaki
 install(FILES chiaking.desktop DESTINATION share/applications)
 install(FILES chiaking.png DESTINATION share/icons/hicolor/512x512/apps)
 install(FILES io.github.streetpea.Chiaki4deck.appdata.xml DESTINATION share/metainfo)
+
+if(CHIAKI_ENABLE_TESTS)
+	add_executable(kbmsettings-test EXCLUDE_FROM_ALL include/kbmsettings.h src/kbmsettings.cpp test/kbmsettings_test.cpp)
+	target_include_directories(kbmsettings-test PRIVATE include)
+	target_link_libraries(kbmsettings-test Qt::Core Qt::Gui)
+endif()
