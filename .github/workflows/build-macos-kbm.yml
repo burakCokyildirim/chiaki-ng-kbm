@@ -1,0 +1,99 @@
+name: Build chiaki-ng KBM for macOS
+
+# Manual runs only build. A tag like kbm-mac-v0.1.0 also publishes a prerelease.
+on:
+  push:
+    tags: [ 'kbm-mac-v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: macOS arm64
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install protobuf
+        run: |
+          pip3 install --user 'protobuf>=5,<6' --break-system-packages
+      - name: Install brew dependencies
+        run: |
+          brew update
+          brew uninstall pkgconfig || true
+          brew install --force qt@6 ffmpeg pkgconfig opus openssl@3 cmake ninja nasm protobuf@29 speexdsp libplacebo wget python-setuptools json-c miniupnpc libevent
+          # OpenSSL 4 headers in the Homebrew prefix would shadow openssl@3; the bundled curl needs 3
+          brew unlink openssl@4 || true
+
+      - name: Install sdl2-compat
+        run: |
+          sudo INSTALL_PREFIX=/usr/local scripts/build-sdl2-compat.sh
+          sudo cp /usr/local/lib/pkgconfig/sdl2-compat.pc /usr/local/lib/pkgconfig/sdl2.pc
+
+      - name: Configure chiaki-ng
+        run: |
+          cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DCHIAKI_ENABLE_CLI=OFF -DCHIAKI_ENABLE_STEAMDECK_NATIVE=OFF -DOPENSSL_ROOT_DIR="$(brew --prefix)/opt/openssl@3" -DOPENSSL_INCLUDE_DIR="$(brew --prefix)/opt/openssl@3/include" -DOPENSSL_CRYPTO_LIBRARY="$(brew --prefix)/opt/openssl@3/lib/libcrypto.dylib" -DOPENSSL_SSL_LIBRARY="$(brew --prefix)/opt/openssl@3/lib/libssl.dylib" -DCMAKE_PREFIX_PATH="$(brew --prefix)/opt/openssl@3;$(brew --prefix)/opt/qt@6;$(brew --prefix)/opt/protobuf@29"
+
+      - name: Build chiaki-ng
+        run: |
+          export CPATH=$(brew --prefix)/opt/ffmpeg/include
+          cmake --build build --config Release --clean-first --target chiaki
+
+      - name: Deploy chiaki-ng
+        run: |
+          rm -rf chiaki-ng-kbm.app chiaki-ng-kbm-macos-arm64.dmg
+          cp -a build/gui/chiaki.app chiaki-ng-kbm.app
+          cp scripts/qtwebengine_import.qml gui/src/qml/
+          $(brew --prefix)/opt/qt@6/bin/macdeployqt chiaki-ng-kbm.app -qmldir="$PWD/gui/src/qml" -libpath=$(brew --prefix)/lib
+          mkdir -p chiaki-ng-kbm.app/Contents/Resources/vulkan/icd.d
+          wget https://github.com/KhronosGroup/MoltenVK/releases/download/v1.4.2/MoltenVK-macos.tar && tar xf MoltenVK-macos.tar
+          cp MoltenVK/MoltenVK/dynamic/dylib/macOS/* chiaki-ng-kbm.app/Contents/Resources/vulkan/icd.d
+          $(brew --prefix)/opt/qt@6/bin/macdeployqt chiaki-ng-kbm.app -qmldir="$PWD/gui/src/qml" -libpath=$(brew --prefix)/lib
+          if [[ -d chiaki-ng-kbm.app/Contents/Frameworks/QtWebEngineCore.framework/Helpers/QtWebEngineProcess.app ]]
+          then
+            ln -s ../../../../../../../Frameworks chiaki-ng-kbm.app/Contents/Frameworks/QtWebEngineCore.framework/Helpers/QtWebEngineProcess.app/Contents
+          fi
+          cp /usr/local/lib/libSDL3.dylib chiaki-ng-kbm.app/Contents/MacOS/libSDL3.dylib
+          cp /usr/local/lib/libSDL2-2.0.0.dylib chiaki-ng-kbm.app/Contents/MacOS/libSDL2-2.0.0.dylib
+          install_name_tool -id @executable_path/libSDL3.dylib chiaki-ng-kbm.app/Contents/MacOS/libSDL3.dylib
+          install_name_tool -id @executable_path/libSDL2-2.0.0.dylib chiaki-ng-kbm.app/Contents/MacOS/libSDL2-2.0.0.dylib
+          install_name_tool -change /usr/local/lib/libSDL3.dylib @executable_path/libSDL3.dylib chiaki-ng-kbm.app/Contents/MacOS/libSDL2-2.0.0.dylib || true
+          install_name_tool -change @rpath/libSDL3.dylib @executable_path/libSDL3.dylib chiaki-ng-kbm.app/Contents/MacOS/libSDL2-2.0.0.dylib || true
+          install_name_tool -change /opt/homebrew/lib/libSDL3.dylib @executable_path/libSDL3.dylib chiaki-ng-kbm.app/Contents/MacOS/libSDL2-2.0.0.dylib || true
+          install_name_tool -change /usr/local/lib/libSDL2-2.0.0.dylib @executable_path/libSDL2-2.0.0.dylib chiaki-ng-kbm.app/Contents/MacOS/chiaki || true
+          install_name_tool -change @rpath/libSDL2-2.0.0.dylib @executable_path/libSDL2-2.0.0.dylib chiaki-ng-kbm.app/Contents/MacOS/chiaki || true
+          install_name_tool -change /opt/homebrew/lib/libSDL2-2.0.0.dylib @executable_path/libSDL2-2.0.0.dylib chiaki-ng-kbm.app/Contents/MacOS/chiaki || true
+          ln -s libvulkan.1.dylib chiaki-ng-kbm.app/Contents/Frameworks/vulkan
+          # macdeployqt leaves the web engine helper (PSN login) pointing at Homebrew's Qt
+          HELPER=chiaki-ng-kbm.app/Contents/Frameworks/QtWebEngineCore.framework/Helpers/QtWebEngineProcess.app/Contents/MacOS/QtWebEngineProcess
+          if [[ -f "$HELPER" ]]
+          then
+            otool -L "$HELPER" | awk -v b="$(brew --prefix)/" 'index($1, b) == 1 {print $1}' | while read -r ref
+            do
+              install_name_tool -change "$ref" "@executable_path/../Frameworks/${ref##*/lib/}" "$HELPER"
+            done
+          fi
+          codesign --force --entitlements gui/entitlements.xml --deep --sign - chiaki-ng-kbm.app
+          codesign --verify --deep --strict chiaki-ng-kbm.app
+          rm -f chiaki-ng-kbm-macos-arm64.dmg
+          hdiutil create -srcfolder chiaki-ng-kbm.app chiaki-ng-kbm-macos-arm64.dmg
+          codesign --force --entitlements gui/entitlements.xml --deep --sign - chiaki-ng-kbm-macos-arm64.dmg
+
+      - name: Upload chiaki-ng Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chiaki-ng-kbm-macos-arm64
+          path: chiaki-ng-kbm-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish prerelease
+        if: startsWith(github.ref, 'refs/tags/kbm-mac-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" chiaki-ng-kbm-macos-arm64.dmg --prerelease --verify-tag --title "chiaki-ng KBM for macOS $GITHUB_REF_NAME" --notes "Apple Silicon. Ad-hoc signed, not notarized. Experimental: mouse look on macOS has NOT been tested with a PS5 yet. If macOS blocks the app, use System Settings > Privacy & Security > Open Anyway. Built by GitHub Actions from this tag's source."
