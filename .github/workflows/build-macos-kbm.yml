@@ -1,8 +1,9 @@
 name: Build chiaki-ng KBM for macOS
 
-# Manual runs only build. A tag like kbm-mac-v0.1.0 also publishes a prerelease.
+# Branch pushes and manual runs only build. A tag like kbm-mac-v0.1.0 also publishes a prerelease.
 on:
   push:
+    branches: [ 'release/macos-kbm' ]
     tags: [ 'kbm-mac-v*' ]
   workflow_dispatch:
 
