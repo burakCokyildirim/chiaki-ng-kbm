@@ -1,7 +1,9 @@
 // Uses its own settings domain, never the app's
 #include "kbmsettings.h"
+#include "mouselook_window.h"
 
 #include <QCoreApplication>
+#include <cmath>
 #include <cstdio>
 
 static int failed = 0;
@@ -87,10 +89,39 @@ static void TestInterruptedApply()
 	CHECK(Get(APP, "keymap/cross") == "P");
 }
 
+static void TestWindow()
+{
+	// 1 count per ms, delivered in bursts every 20 ms or on every 4 ms tick: same speed, no zeros
+	for(int burst_ticks : { 1, 5 })
+	{
+		MouseLookWindow w;
+		double vx = 0, vy = 0, sum = 0, lowest = 1e9, highest = 0;
+		for(int tick = 1; tick <= 300; tick++)
+		{
+			w.Add(tick % burst_ticks == 0 ? 4 * burst_ticks : 0, 0, 4.0, &vx, &vy);
+			if(tick <= 60)
+				continue;
+			sum += vx;
+			lowest = std::fmin(lowest, vx);
+			highest = std::fmax(highest, vx);
+		}
+		CHECK(std::fabs(sum / 240 - 1.0) < 0.02);
+		CHECK(lowest > 0.5 && highest < 1.7 && vy == 0.0);
+		for(int tick = 0; tick < 8; tick++)
+			w.Add(0, 0, 4.0, &vx, &vy);
+		CHECK(vx == 0.0); // stops when the hand does
+	}
+}
+
 int main(int argc, char *argv[])
 {
 	QCoreApplication app(argc, argv);
 	TestValues();
+	TestWindow();
+	{
+		KbmSettings k(ORG, APP);
+		CHECK(k.layoutKey("cross") == "Space" && k.layoutKey("nope").isEmpty());
+	}
 	TestApplyAndRestore();
 	TestTwoProfiles();
 	TestInterruptedApply();

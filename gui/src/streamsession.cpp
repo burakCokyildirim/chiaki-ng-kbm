@@ -1019,6 +1019,9 @@ void StreamSession::ResetMouseLook()
 {
 	mouse_look_acc_x = mouse_look_acc_y = 0;
 	mouse_look_smooth_x = mouse_look_smooth_y = 0.0;
+#ifdef Q_OS_MACOS
+	mouse_look_window.Reset();
+#endif
 	bool was_busy = mouse_state.buttons || mouse_state.l2_state || mouse_state.r2_state
 		|| mouse_state.right_x || mouse_state.right_y;
 	chiaki_controller_state_set_idle(&mouse_state);
@@ -1169,6 +1172,9 @@ void StreamSession::MouseLookTick()
 	// Mouse speed in counts per millisecond, lightly smoothed so single packets don't jitter
 	double vx = mouse_look_acc_x / dt;
 	double vy = mouse_look_acc_y / dt;
+#ifdef Q_OS_MACOS
+	mouse_look_window.Add(mouse_look_acc_x, mouse_look_acc_y, dt, &vx, &vy);
+#endif
 	mouse_look_acc_x = mouse_look_acc_y = 0;
 	mouse_look_smooth_x = mouse_look_smooth_x * mouse_look_smoothing + vx * (1.0 - mouse_look_smoothing);
 	mouse_look_smooth_y = mouse_look_smooth_y * mouse_look_smoothing + vy * (1.0 - mouse_look_smoothing);

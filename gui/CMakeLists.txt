@@ -29,6 +29,7 @@ set(SOURCE_FILES
 	include/kbmsettings.h
 	src/kbmsettings.cpp
 	include/mouselook_win.h
+	include/mouselook_window.h
 	src/mouselook_win.cpp
 	include/sessionlog.h
 	src/sessionlog.cpp

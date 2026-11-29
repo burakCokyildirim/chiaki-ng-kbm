@@ -13,6 +13,7 @@
     <file>SteamShortcutDialog.qml</file>
     <file>SettingsDialog.qml</file>
     <file>MouseKeyboardTab.qml</file>
+    <file>GtaLayoutList.qml</file>
     <file>DisplaySettingsDialog.qml</file>
     <file>PlaceboSettingsDialog.qml</file>
     <file>PlaceboColorMappingDialog.qml</file>

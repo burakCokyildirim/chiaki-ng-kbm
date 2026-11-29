@@ -176,6 +176,19 @@ Item {
                 visible: tab.layoutMessage.length > 0
                 text: tab.layoutMessage
             }
+
+            Label {
+                Layout.columnSpan: 3
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 10
+                font.bold: true
+                text: qsTr("GTA VI layout")
+            }
+
+            GtaLayoutList {
+                Layout.columnSpan: 3
+                Layout.alignment: Qt.AlignHCenter
+            }
         }
     }
 

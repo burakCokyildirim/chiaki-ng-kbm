@@ -209,3 +209,13 @@ bool KbmSettings::hasLayoutBackup(const QString &profile) const
 	profile_settings.setFallbacksEnabled(false);
 	return Saved(profile_settings, PROFILE_BACKUP);
 }
+
+QString KbmSettings::layoutKey(const QString &name) const
+{
+	for(const auto &entry : GtaLayout())
+	{
+		if(entry.first == name)
+			return entry.second;
+	}
+	return QString();
+}

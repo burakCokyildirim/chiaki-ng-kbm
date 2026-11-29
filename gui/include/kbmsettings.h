@@ -58,6 +58,8 @@ class KbmSettings : public QObject
 		// Both return false if the settings could not be written.
 		Q_INVOKABLE bool applyGtaLayout(const QString &profile);
 		Q_INVOKABLE bool restoreLayout(const QString &profile);
+		// Key the GTA VI layout gives an entry ("cross", "focus_mode"...), empty if none
+		Q_INVOKABLE QString layoutKey(const QString &name) const;
 		Q_INVOKABLE bool hasLayoutBackup(const QString &profile) const;
 
 	signals:

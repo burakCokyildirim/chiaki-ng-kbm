@@ -31,12 +31,15 @@ void *g_ctx = nullptr;
 id g_monitor = nil;
 void *g_view = nullptr; // NSView * of the stream window, not retained
 bool g_captured = false;
+bool g_coalescing_before = true;
 uint32_t g_swallowed_down = 0; // buttons whose press was kept from Qt: keep their release too
 double g_rem_x = 0.0;
 double g_rem_y = 0.0;
 
 bool g_debug = false;
 long g_dbg_packets = 0;
+double g_dbg_max_gap = 0; // longest pause between packets while moving (under 0.2 s)
+CFAbsoluteTime g_dbg_last_packet = 0;
 long g_dbg_sum_x = 0;
 long g_dbg_sum_y = 0;
 CFAbsoluteTime g_dbg_last = 0;
@@ -135,10 +138,16 @@ void DebugPacket(int dx, int dy)
 	g_dbg_sum_x += dx;
 	g_dbg_sum_y += dy;
 	CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+	double gap = now - g_dbg_last_packet;
+	if(gap < 0.2)
+		g_dbg_max_gap = std::fmax(g_dbg_max_gap, gap);
+	g_dbg_last_packet = now;
 	if(now - g_dbg_last >= 1.0)
 	{
-		fprintf(stderr, "[mouselook] packets=%ld sum_dx=%ld sum_dy=%ld captured=%d\n",
-				g_dbg_packets, g_dbg_sum_x, g_dbg_sum_y, g_captured ? 1 : 0);
+		fprintf(stderr, "[mouselook] packets=%ld sum_dx=%ld sum_dy=%ld captured=%d secs=%.1f max_gap_ms=%.0f\n",
+				g_dbg_packets, g_dbg_sum_x, g_dbg_sum_y, g_captured ? 1 : 0,
+				g_dbg_last > 0 ? now - g_dbg_last : 0.0, g_dbg_max_gap * 1000);
+		g_dbg_max_gap = 0;
 		g_dbg_packets = g_dbg_sum_x = g_dbg_sum_y = 0;
 		g_dbg_last = now;
 	}
@@ -237,6 +246,7 @@ void MouseLookClipCursor(void *nsview, bool on)
 		if(g_captured)
 		{
 			CGAssociateMouseAndMouseCursorPosition(true);
+			NSEvent.mouseCoalescingEnabled = g_coalescing_before;
 			g_captured = false;
 		}
 		g_rem_x = g_rem_y = 0.0;
@@ -258,6 +268,9 @@ void MouseLookClipCursor(void *nsview, bool on)
 		CGAssociateMouseAndMouseCursorPosition(false);
 		g_rem_x = g_rem_y = 0.0;
 		g_captured = true;
+		// Merged events arrive less often than the stick is updated
+		g_coalescing_before = NSEvent.mouseCoalescingEnabled;
+		NSEvent.mouseCoalescingEnabled = NO;
 		// NSWindow only generates mouse-moved events when asked to
 		if(view.window)
 			view.window.acceptsMouseMovedEvents = YES;
