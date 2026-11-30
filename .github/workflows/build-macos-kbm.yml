@@ -97,4 +97,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" chiaki-ng-kbm-macos-arm64.dmg --prerelease --verify-tag --title "chiaki-ng KBM for macOS $GITHUB_REF_NAME" --notes "Apple Silicon. Ad-hoc signed, not notarized. Experimental: mouse look on macOS has NOT been tested with a PS5 yet. If macOS blocks the app, use System Settings > Privacy & Security > Open Anyway. Built by GitHub Actions from this tag's source."
+          gh release create "$GITHUB_REF_NAME" chiaki-ng-kbm-macos-arm64.dmg --prerelease --verify-tag --title "chiaki-ng KBM for macOS $GITHUB_REF_NAME" --notes "Apple Silicon. Ad-hoc signed, not notarized. Beta, tested by one person on one Mac with GTA VI; mouse settings and a GTA VI key layout are in Settings > Mouse. Settings are shared with an installed chiaki-ng: do not run both at once. If macOS blocks the app, use System Settings > Privacy & Security > Open Anyway. Built by GitHub Actions from this tag's source."
