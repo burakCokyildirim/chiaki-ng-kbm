@@ -75,6 +75,8 @@ void MouseLookStatusWidget::refresh()
 	syncGeometry();
 	if(!isVisible())
 	{
+		// The native window must exist for the transient parent to apply before it shows
+		winId();
 		if(QWindow *w = windowHandle())
 			if(owner)
 				w->setTransientParent(owner);

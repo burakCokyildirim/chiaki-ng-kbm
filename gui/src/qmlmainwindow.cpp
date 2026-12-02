@@ -7755,14 +7755,17 @@ void QmlMainWindow::updateMouseLookCapture()
         if (!mouse_look_captured)
             setCursor(Qt::BlankCursor);
         mouse_look_captured = true;
+        session->SetMouseLookCaptured(true);
         return;
     }
     if (!mouse_look_captured)
         return;
     mouse_look_captured = false;
     MouseLookClipCursor(nullptr, false);
-    if (session)
+    if (session) {
+        session->SetMouseLookCaptured(false);
         session->ResetMouseLook();
+    }
     if (grab_input || !has_video || !settings->GetHideCursor())
         setCursor(Qt::ArrowCursor);
 }

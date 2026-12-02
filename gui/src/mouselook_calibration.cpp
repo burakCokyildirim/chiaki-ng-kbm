@@ -95,27 +95,42 @@ void MouseLookCalibration::Press(double now)
 
 void MouseLookCalibration::LevelDone(double now)
 {
-	// Turns between presses: a missed press shows up as an interval about twice as long
 	std::vector<double> d;
 	for(size_t i = 1; i < marks.size(); i++)
 		d.push_back(marks[i] - marks[i - 1]);
-	// Turns getting steadily shorter: the game speeds up while the stick is held. Such a
-	// deflection has no single rate, so it is left out of the curve.
-	// A missed press instead shows up as one interval about twice as long as the next.
-	bool shrinking = d.size() >= 2 && d.front() > d.back() * 1.2;
-	for(size_t i = 1; i < d.size(); i++)
-		shrinking = shrinking && d[i] <= d[i - 1] * 1.02 && d[i - 1] < d[i] * 1.5;
-	if(shrinking)
+	double shortest = *std::min_element(d.begin(), d.end());
+	bool skipped = false; // an interval of two turns or more: a press was missed
+	for(double x : d)
+		skipped = skipped || x >= shortest * 1.5;
+
+	// The game speeding up while the stick is held shows as turns getting shorter, either
+	// steadily or after a slower first turn. Such a deflection has no single rate and is left
+	// out of the curve. Both need three intervals: with two, ordinary differences in reaction
+	// time look the same.
+	bool speeding = false;
+	if(!skipped && d.size() >= 3)
+	{
+		bool shrinking = d.front() > d.back() * 1.35;
+		for(size_t i = 1; i < d.size(); i++)
+			shrinking = shrinking && d[i] <= d[i - 1] * 1.02;
+		double rest = 0.0, rest_min = 1e9, rest_max = 0.0;
+		for(size_t i = 1; i < d.size(); i++)
+		{
+			rest += d[i];
+			rest_min = std::min(rest_min, d[i]);
+			rest_max = std::max(rest_max, d[i]);
+		}
+		rest /= (double)(d.size() - 1);
+		bool ramp = d.front() > rest * 1.25 && rest_max <= rest_min * 1.08;
+		speeding = shrinking || ramp;
+	}
+	if(speeding)
 	{
 		accelerating = true;
-		level++;
-		if(level >= Levels().size())
-			FinishRun(now);
-		else
-			StartLevel(now);
+		NextLevel(now);
 		return;
 	}
-	double shortest = *std::min_element(d.begin(), d.end());
+
 	bool even = shortest > 0.2;
 	double turns = 0.0;
 	for(double x : d)
@@ -125,23 +140,23 @@ void MouseLookCalibration::LevelDone(double now)
 			even = false;
 		turns += n;
 	}
-	if(!even)
+	if(!even && !retried)
 	{
-		if(!retried)
-		{
-			// Uneven presses: one more try at this deflection
-			retried = true;
-			marks.clear();
-			phase_start = now;
-			UpdateText();
-			text += "  Uneven presses, once more.";
-			return;
-		}
+		// Uneven presses: once more at this deflection, from a standstill
+		retried = true;
+		marks.clear();
+		phase = Phase::Rest;
+		phase_start = now;
+		UpdateText();
+		return;
 	}
-	else
-	{
+	if(even)
 		stable.push_back({ Levels()[level], 360.0 * turns / (marks.back() - marks.front()) });
-	}
+	NextLevel(now);
+}
+
+void MouseLookCalibration::NextLevel(double now)
+{
 	level++;
 	if(level >= Levels().size())
 		FinishRun(now);
@@ -152,6 +167,12 @@ void MouseLookCalibration::LevelDone(double now)
 void MouseLookCalibration::FinishRun(double now)
 {
 	MouseLookCurve curve = MouseLookCurve::Fit(stable);
+	if(!curve.Valid() && accelerating)
+	{
+		ShowMessage("The game speeds the camera up while the stick is held, so there is no steady speed to measure. Lower its look/aim acceleration setting, then press "
+				+ key_calibrate + " to measure again.", now, 12.0);
+		return;
+	}
 	if(!curve.Valid())
 	{
 		ShowMessage(KindName() + " measuring failed: too few full turns timed. Press " + key_calibrate
@@ -207,6 +228,8 @@ void MouseLookCalibration::UpdateText()
 			std::snprintf(buf, sizeof(buf), "%s %zu/%zu: ", KindName().c_str(), level + 1, Levels().size());
 			text = buf;
 			text += "press " + key_calibrate + " each time your object passes the centre";
+			if(retried && marks.empty())
+				text += " (once more: the presses were uneven)";
 			if(phase == Phase::Spin && !marks.empty())
 			{
 				std::snprintf(buf, sizeof(buf), " (%zu)", marks.size());
@@ -271,4 +294,10 @@ void MouseLookCalibration::Reset()
 	phase = Phase::Idle;
 	text.clear();
 	has_result = false;
+}
+
+void MouseLookCalibration::Interrupt(double now)
+{
+	if(Driving())
+		ShowMessage("Measuring stopped: the stream window lost focus. Press " + key_calibrate + " to start again.", now, 8.0);
 }

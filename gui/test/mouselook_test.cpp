@@ -44,6 +44,16 @@ static void TestFitAndInverse()
 	CHECK(!MouseLookCurve::Parse("v1;dz=0.1;p=3;0.5:10,0.4:20").Valid());
 	CHECK(!MouseLookCurve::Parse("v1;dz=0.1;p=3;0.5:10,0.7:5").Valid());
 
+	// One measurement off by half (a press missed on a long, single turn) is left out
+	std::vector<MouseLookCurve::Point> bad = pts;
+	for(MouseLookCurve::Point &p : bad)
+		if(p.stick == 0.58)
+			p.rate /= 2.0;
+	MouseLookCurve o = MouseLookCurve::Fit(bad);
+	CHECK(o.Valid() && o.points.size() == pts.size() - 1);
+	NEAR(o.power, 3.0, 0.15);
+	NEAR(o.Rate(0.58), GameRate(0.58), GameRate(0.58) * 0.06);
+
 	// Two usable points, or points that don't speed up, are not enough
 	CHECK(!MouseLookCurve::Fit({ { 1.0, 200 }, { 0.7, 80 } }).Valid());
 	CHECK(!MouseLookCurve::Fit({ { 1.0, 200 }, { 0.7, 220 }, { 0.5, 230 } }).Valid());
@@ -240,6 +250,11 @@ static void TestCalibration()
 	CHECK(got && res.acceleration);
 	NEAR(res.curve.MaxStick(), 0.7, 1e-9);
 
+	// A game that speeds up at every deflection: measuring says so, with or without a curve
+	MouseLookCalibration all;
+	res = Measure(all, now, [](double s, double held) { return GameRate(s) * std::min(1.0 + held * 0.4, 2.0); }, &got);
+	CHECK((got && res.acceleration) || all.Text().find("speeds the camera up") != std::string::npos);
+
 	// Cancel in the middle keeps nothing
 	MouseLookCalibration c2;
 	c2.Press(now);
@@ -252,6 +267,20 @@ static void TestCalibration()
 	CHECK(c2.Driving());
 	c2.Reset();
 	CHECK(!c2.Driving() && !c2.Busy() && c2.Text().empty());
+
+	// Losing the window while turning stops with a message
+	MouseLookCalibration c4;
+	c4.Press(now);
+	c4.Press(now);
+	for(int i = 0; i < 500; i++)
+	{
+		c4.Tick(now);
+		now += 0.004;
+	}
+	c4.Interrupt(now);
+	CHECK(!c4.Driving() && c4.Busy() && c4.Text().find("lost focus") != std::string::npos);
+	MouseLookCalibration::Result nothing;
+	CHECK(!c4.TakeResult(&nothing));
 	MouseLookCalibration::Result none;
 	CHECK(!c2.TakeResult(&none));
 

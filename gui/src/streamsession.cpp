@@ -1020,6 +1020,12 @@ void StreamSession::SetMouseLookActive(bool active)
 	if(active == mouse_look_active)
 		return;
 	mouse_look_active = active;
+	if(!active)
+	{
+		calibration.Reset();
+		calibration_driving = false;
+		UpdateMouseLookStatus();
+	}
 	ResetMouseLook();
 	if(active)
 	{
@@ -1039,11 +1045,6 @@ void StreamSession::ResetMouseLook()
 #ifdef Q_OS_MACOS
 	mouse_look_window.Reset();
 #endif
-	// Capture released (window inactive, menu open) or mouse look off: stop measuring, so the
-	// stick is never left turning while the player can't press the key
-	calibration.Reset();
-	calibration_driving = false;
-	UpdateMouseLookStatus();
 	bool was_busy = mouse_state.buttons || mouse_state.l2_state || mouse_state.r2_state
 		|| mouse_state.right_x || mouse_state.right_y;
 	chiaki_controller_state_set_idle(&mouse_state);
@@ -1256,7 +1257,20 @@ void StreamSession::MouseLookTick()
 
 void StreamSession::CalibrationTick()
 {
-	MouseLookCalibration::Output out = calibration.Tick(calibration_clock.elapsed() / 1000.0);
+	double now = calibration_clock.elapsed() / 1000.0;
+	MouseLookCalibration::Output out = calibration.Tick(now);
+	if(calibration.Driving() && !mouse_look_has_capture)
+	{
+		// Window inactive or a menu open: the player can't press the key. Hold still, and stop
+		// unless the window takes the mouse back within a second.
+		if(capture_lost_at < 0.0)
+			capture_lost_at = now;
+		else if(now - capture_lost_at > 1.0)
+			calibration.Interrupt(now);
+		out = MouseLookCalibration::Output();
+	}
+	else
+		capture_lost_at = -1.0;
 	MouseLookCalibration::Result result;
 	if(calibration.TakeResult(&result))
 		SaveCalibration(result);
@@ -1268,6 +1282,9 @@ void StreamSession::CalibrationTick()
 	mouse_look_acc_x = mouse_look_acc_y = 0;
 	mouse_look_smooth_x = mouse_look_smooth_y = 0.0;
 	look_translator.Reset();
+#ifdef Q_OS_MACOS
+	mouse_look_window.Reset();
+#endif
 	int16_t x = driving ? (int16_t)std::lround(out.stick * 32767.0) : 0;
 	uint8_t l2 = driving && out.hold_aim ? 0xff : 0;
 	if(x != mouse_state.right_x || mouse_state.right_y || l2 != mouse_state.l2_state)

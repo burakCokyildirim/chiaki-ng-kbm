@@ -166,6 +166,33 @@ MouseLookCurve MouseLookCurve::Fit(std::vector<Point> measured)
 	}
 	if(best_err == 1e300)
 		return curve;
+	if(pts.size() >= 4)
+	{
+		// One point far off the fitted curve (factor 1.6): most likely a missed press. Fit without it.
+		double a = 0.0;
+		for(const Point &p : pts)
+			a += std::log(p.rate) - best_p * std::log(p.stick - best_dz);
+		a /= pts.size();
+		size_t worst = 0;
+		double worst_err = 0.0;
+		for(size_t i = 0; i < pts.size(); i++)
+		{
+			double e = std::fabs(std::log(pts[i].rate) - (a + best_p * std::log(pts[i].stick - best_dz)));
+			if(e > worst_err)
+			{
+				worst_err = e;
+				worst = i;
+			}
+		}
+		if(worst_err > std::log(1.6))
+		{
+			std::vector<Point> rest = pts;
+			rest.erase(rest.begin() + (long)worst);
+			MouseLookCurve refit = Fit(rest);
+			if(refit.Valid())
+				return refit;
+		}
+	}
 	curve.deadzone = best_dz;
 	curve.power = best_p;
 	curve.points = pts;

@@ -33,6 +33,7 @@ class MouseLookCalibration
 		bool Busy() const;             // driving, or still showing a message
 		void Press(double now);        // calibration key pressed
 		void Reset();                  // stop at once: nothing kept, no message
+		void Interrupt(double now);    // stop, keep nothing, say why
 		Output Tick(double now);
 		const std::string &Text() const { return text; }
 		bool TakeResult(Result *out);  // a finished run, once
@@ -57,6 +58,7 @@ class MouseLookCalibration
 		void StartRun(Kind k, double now);
 		void StartLevel(double now);
 		void LevelDone(double now);
+		void NextLevel(double now);
 		void FinishRun(double now);
 		void ShowMessage(const std::string &message, double now, double seconds);
 		void UpdateText();

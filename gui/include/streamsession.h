@@ -271,6 +271,8 @@ class StreamSession : public QObject
 		MouseLookCalibration calibration;
 		QElapsedTimer calibration_clock;
 		bool calibration_driving = false;
+		bool mouse_look_has_capture = false; // the window holds the mouse (set by QmlMainWindow)
+		double capture_lost_at = -1.0;
 		int calibrate_key;
 		QString mouse_look_status;
 		void CalibrationTick();
@@ -442,6 +444,8 @@ class StreamSession : public QObject
 		void SetMouseLookActive(bool active);
 		void HandleRawMouse(int dx, int dy, uint16_t button_flags);
 		void ResetMouseLook();
+		// The stream window took or released the mouse for mouse look
+		void SetMouseLookCaptured(bool captured) { mouse_look_has_capture = captured; }
 #if CHIAKI_GUI_ENABLE_SPEEX
 		bool ProcessMicFrame(int16_t *echo_buf);
 #endif
