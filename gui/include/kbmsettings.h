@@ -11,8 +11,10 @@
 // (sensitivity 10); macOS has no launcher, so 10 is the default there.
 #ifdef Q_OS_MACOS
 constexpr double KBM_DEFAULT_SENSITIVITY = 10.0;
+#define KBM_DEFAULT_CALIBRATE_KEY "N"
 #else
 constexpr double KBM_DEFAULT_SENSITIVITY = 1.0;
+#define KBM_DEFAULT_CALIBRATE_KEY ""
 #endif
 
 class KbmSettings : public QObject
@@ -29,6 +31,14 @@ class KbmSettings : public QObject
 	Q_PROPERTY(QString toggleKey READ toggleKey NOTIFY changed)
 	Q_PROPERTY(QString vehicleKey READ vehicleKey NOTIFY changed)
 	Q_PROPERTY(QString focusKey READ focusKey NOTIFY changed)
+	Q_PROPERTY(QString calibrateKey READ calibrateKey NOTIFY changed)
+	Q_PROPERTY(double cmPerTurn READ cmPerTurn WRITE setCmPerTurn NOTIFY changed)
+	Q_PROPERTY(int dpi READ dpi WRITE setDpi NOTIFY changed)
+	Q_PROPERTY(double verticalRatio READ verticalRatio WRITE setVerticalRatio NOTIFY changed)
+	Q_PROPERTY(bool catchUp READ catchUp WRITE setCatchUp NOTIFY changed)
+	Q_PROPERTY(QString lookMeasurement READ lookMeasurement NOTIFY changed)
+	Q_PROPERTY(QString aimMeasurement READ aimMeasurement NOTIFY changed)
+	Q_PROPERTY(bool measured READ measured NOTIFY changed)
 
 	public:
 		explicit KbmSettings(QObject *parent = nullptr);
@@ -54,8 +64,25 @@ class KbmSettings : public QObject
 		QString toggleKey() const;
 		QString vehicleKey() const;
 		QString focusKey() const;
+		QString calibrateKey() const;
+		double cmPerTurn() const;
+		void setCmPerTurn(double cm);
+		int dpi() const;
+		void setDpi(int dpi);
+		double verticalRatio() const;
+		void setVerticalRatio(double ratio);
+		bool catchUp() const;
+		void setCatchUp(bool on);
+		// Summary of a stored camera measurement, empty if none
+		QString lookMeasurement() const;
+		QString aimMeasurement() const;
+		bool measured() const;
+		Q_INVOKABLE void forgetMeasurements();
+		// Re-read values another part of the app (the stream) may have written
+		Q_INVOKABLE void refresh() { emit changed(); }
 
-		// action: "mouselook_toggle", "drive_mode_toggle" or "focus_mode". False if unusable.
+		// action: "mouselook_toggle", "drive_mode_toggle", "focus_mode" or "mouselook_calibrate".
+		// False if unusable.
 		Q_INVOKABLE bool setActionKey(const QString &action, int key);
 		// Write the GTA VI layout to the profile's key map, keeping a backup of what it replaces.
 		// Both return false if the settings could not be written.

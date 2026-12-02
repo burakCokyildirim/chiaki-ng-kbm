@@ -580,6 +580,22 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		mouse_look_toggle_key = KeyFromName(ml.value("keymap/mouselook_toggle", QStringLiteral("F8")).toString());
 		if(!mouse_look_toggle_key || mouse_look_toggle_key == Qt::Key_unknown)
 			mouse_look_toggle_key = Qt::Key_F8;
+		look_curve = MouseLookCurve::Parse(ml.value("settings/mouselook_cal_look").toString().toStdString());
+		aim_curve = MouseLookCurve::Parse(ml.value("settings/mouselook_cal_aim").toString().toStdString());
+		auto finite = [&ml](const char *key, double def, double lo, double hi) {
+			double v = ml.value(key, def).toDouble();
+			return std::isfinite(v) ? std::clamp(v, lo, hi) : def;
+		};
+		double cm_per_turn = finite("settings/mouselook_cm360", 30.0, 2.0, 300.0);
+		double dpi = finite("settings/mouselook_dpi", 1000.0, 100.0, 50000.0);
+		mouse_look_deg_per_count = 360.0 / (cm_per_turn / 2.54 * dpi);
+		mouse_look_vertical_ratio = finite("settings/mouselook_vratio", 0.55, 0.1, 3.0);
+		mouse_look_catch_up = ml.value("settings/mouselook_catchup", true).toBool();
+		// The Windows launcher has no measuring step, so there the key is off unless set
+		calibrate_key = KeyFromName(ml.value("keymap/mouselook_calibrate", KBM_DEFAULT_CALIBRATE_KEY).toString());
+		calibration.SetKeyNames(QKeySequence(calibrate_key).toString().toStdString(),
+				QKeySequence(mouse_look_toggle_key).toString().toStdString());
+		calibration_clock.start();
 		// Off by default: △ is used for much more than getting in and out of vehicles
 		drive_auto = ml.value("settings/vehicle_auto", false).toBool();
 		drive_beep = ml.value("settings/vehicle_beep", false).toBool();
@@ -1019,9 +1035,15 @@ void StreamSession::ResetMouseLook()
 {
 	mouse_look_acc_x = mouse_look_acc_y = 0;
 	mouse_look_smooth_x = mouse_look_smooth_y = 0.0;
+	look_translator.Reset();
 #ifdef Q_OS_MACOS
 	mouse_look_window.Reset();
 #endif
+	// Capture released (window inactive, menu open) or mouse look off: stop measuring, so the
+	// stick is never left turning while the player can't press the key
+	calibration.Reset();
+	calibration_driving = false;
+	UpdateMouseLookStatus();
 	bool was_busy = mouse_state.buttons || mouse_state.l2_state || mouse_state.r2_state
 		|| mouse_state.right_x || mouse_state.right_y;
 	chiaki_controller_state_set_idle(&mouse_state);
@@ -1031,7 +1053,8 @@ void StreamSession::ResetMouseLook()
 
 void StreamSession::HandleRawMouse(int dx, int dy, uint16_t button_flags)
 {
-	if(!mouse_look_active)
+	// While measuring, the calibration owns the right stick and L2
+	if(!mouse_look_active || calibration.Driving())
 		return;
 	mouse_look_acc_x += dx;
 	mouse_look_acc_y += dy;
@@ -1168,6 +1191,12 @@ void StreamSession::MouseLookTick()
 {
 	double dt = (double)mouse_look_clock.restart();
 	dt = std::clamp(dt, 1.0, 50.0);
+	if(calibration.Busy() || calibration_driving)
+	{
+		CalibrationTick();
+		if(calibration_driving)
+			return;
+	}
 
 	// Mouse speed in counts per millisecond, lightly smoothed so single packets don't jitter
 	double vx = mouse_look_acc_x / dt;
@@ -1180,8 +1209,23 @@ void StreamSession::MouseLookTick()
 	mouse_look_smooth_y = mouse_look_smooth_y * mouse_look_smoothing + vy * (1.0 - mouse_look_smoothing);
 
 	int16_t out_x = 0, out_y = 0;
+	// Aiming (L2 held) has its own measured curve when there is one
+	bool aiming = !drive_mode && (mouse_state.l2_state || keyboard_state.l2_state);
+	const MouseLookCurve *curve = aiming && aim_curve.Valid() ? &aim_curve
+		: (look_curve.Valid() ? &look_curve : nullptr);
 	double speed = std::hypot(mouse_look_smooth_x, mouse_look_smooth_y);
-	if(speed > 0.001)
+	if(curve)
+	{
+		double sx, sy;
+		look_translator.Translate(*curve, mouse_look_vertical_ratio, mouse_look_catch_up,
+				mouse_look_smooth_x * 1000.0 * mouse_look_deg_per_count,
+				mouse_look_smooth_y * 1000.0 * mouse_look_deg_per_count, dt, &sx, &sy);
+		if(mouse_look_invert_y)
+			sy = -sy;
+		out_x = (int16_t)std::clamp(sx * 32767.0, -32767.0, 32767.0);
+		out_y = (int16_t)std::clamp(sy * 32767.0, -32767.0, 32767.0);
+	}
+	else if(speed > 0.001)
 	{
 		double magnitude = speed * mouse_look_sensitivity / MOUSE_LOOK_FULL_SPEED;
 		if(magnitude >= 0.01)
@@ -1208,6 +1252,51 @@ void StreamSession::MouseLookTick()
 		mouse_state.right_y = out_y;
 		SendFeedbackState();
 	}
+}
+
+void StreamSession::CalibrationTick()
+{
+	MouseLookCalibration::Output out = calibration.Tick(calibration_clock.elapsed() / 1000.0);
+	MouseLookCalibration::Result result;
+	if(calibration.TakeResult(&result))
+		SaveCalibration(result);
+	UpdateMouseLookStatus();
+	bool driving = calibration.Driving();
+	if(!driving && !calibration_driving)
+		return;
+	calibration_driving = driving;
+	mouse_look_acc_x = mouse_look_acc_y = 0;
+	mouse_look_smooth_x = mouse_look_smooth_y = 0.0;
+	look_translator.Reset();
+	int16_t x = driving ? (int16_t)std::lround(out.stick * 32767.0) : 0;
+	uint8_t l2 = driving && out.hold_aim ? 0xff : 0;
+	if(x != mouse_state.right_x || mouse_state.right_y || l2 != mouse_state.l2_state)
+	{
+		mouse_state.right_x = x;
+		mouse_state.right_y = 0;
+		mouse_state.l2_state = l2;
+		SendFeedbackState();
+	}
+}
+
+void StreamSession::SaveCalibration(const MouseLookCalibration::Result &result)
+{
+	bool aim = result.kind == MouseLookCalibration::Kind::Aim;
+	QSettings ml(QStringLiteral("Chiaki"), QStringLiteral("Chiaki"));
+	ml.setValue(aim ? "settings/mouselook_cal_aim" : "settings/mouselook_cal_look",
+			QString::fromStdString(result.curve.Serialize()));
+	(aim ? aim_curve : look_curve) = result.curve;
+	CHIAKI_LOGI(GetChiakiLog(), "Mouse look %s measured: %s%s", aim ? "aim" : "look",
+			result.curve.Serialize().c_str(), result.acceleration ? " (game acceleration seen)" : "");
+}
+
+void StreamSession::UpdateMouseLookStatus()
+{
+	QString status = QString::fromStdString(calibration.Text());
+	if(status == mouse_look_status)
+		return;
+	mouse_look_status = status;
+	emit MouseLookStatusChanged();
 }
 
 void StreamSession::HandleMousePressEvent(QMouseEvent *event)
@@ -1271,6 +1360,24 @@ void StreamSession::HandleKeyboardEvent(QKeyEvent *event)
 	{
 		if(event->type() == QEvent::Type::KeyPress && !event->isAutoRepeat())
 			SetMouseLookActive(!mouse_look_active);
+		return;
+	}
+	// Measuring the camera (unless the key is bound to a button)
+	if(calibrate_key && event->key() == calibrate_key && !key_map.contains(Qt::Key(calibrate_key)))
+	{
+		if(event->type() == QEvent::Type::KeyPress && !event->isAutoRepeat())
+		{
+			if(!mouse_look_active)
+				SetMouseLookActive(true);
+			if(!calibration.Driving())
+			{
+				// Let go of whatever the mouse held before the calibration takes the stick
+				chiaki_controller_state_set_idle(&mouse_state);
+				SendFeedbackState();
+			}
+			calibration.Press(calibration_clock.elapsed() / 1000.0);
+			CalibrationTick();
+		}
 		return;
 	}
 	if(!keyboard_controller_enabled)

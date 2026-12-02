@@ -49,6 +49,7 @@ class QVBoxLayout;
 class QHBoxLayout;
 class QFrame;
 class StatsOverlayWidget;
+class MouseLookStatusWidget;
 class BufferedPlaybackPacerThread;
 class DeferredPresentPacerThread;
 class DeferredSwapThread;
@@ -413,6 +414,7 @@ private:
     QAtomicInteger<int> startup_video_visible_refresh_pending = 0;
     QAtomicInteger<int> stats_overlay_active = 0;
     StatsOverlayWidget *stats_overlay_widget = nullptr;
+    MouseLookStatusWidget *mouse_look_status_widget = nullptr;
     bool stats_overlay_visible = false;
     QAtomicInteger<quint64> startup_video_visible_generation = 0;
     bool startup_warmup_frame_active = false;

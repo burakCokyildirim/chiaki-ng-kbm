@@ -26,7 +26,8 @@ Item {
         return "";
     }
     Component.onCompleted: refreshBackup()
-    onVisibleChanged: if (visible) refreshBackup()
+    // The stream saves measurements while this tab isn't looking
+    onVisibleChanged: if (visible) { refreshBackup(); Kbm.refresh(); }
 
     Flickable {
         id: tabFlick
@@ -76,6 +77,92 @@ Item {
                 onToggled: Kbm.rawInput = checked
             }
             Label { text: qsTr("(Checked)"); visible: Qt.platform.os === "osx" }
+
+            Label {
+                Layout.columnSpan: 3
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 8
+                font.bold: true
+                text: qsTr("Measured camera")
+            }
+            Label {
+                Layout.columnSpan: 3
+                Layout.alignment: Qt.AlignHCenter
+                Layout.maximumWidth: 640
+                wrapMode: Text.WordWrap
+                horizontalAlignment: Text.AlignHCenter
+                text: Kbm.measured
+                    ? qsTr("The mouse turns the camera by a fixed angle per distance, whatever the game's own sensitivity. Measure again after changing camera settings in the game.")
+                    : qsTr("Not measured yet. While streaming, stand still in the game and press %1. The app turns the camera; press %1 each time an object passes the centre of the screen. Takes about two minutes, with a weapon for aiming.").arg(Kbm.calibrateKey)
+            }
+
+            Label { Layout.alignment: Qt.AlignRight; text: qsTr("Looking around") }
+            Label { text: Kbm.lookMeasurement || qsTr("not measured") }
+            Label { text: "" }
+
+            Label { Layout.alignment: Qt.AlignRight; text: qsTr("Aiming") }
+            Label { text: Kbm.aimMeasurement || (Kbm.measured ? qsTr("not measured, uses looking around") : qsTr("not measured")) }
+            C.Button {
+                text: qsTr("Forget measurements")
+                enabled: Kbm.measured
+                onClicked: root.showConfirmDialog(qsTr("Forget measurements"),
+                    qsTr("Go back to the unmeasured mouse settings? You can measure again any time."), () => Kbm.forgetMeasurements())
+            }
+
+            Label { Layout.alignment: Qt.AlignRight; text: qsTr("Mouse distance for a full turn"); enabled: Kbm.measured }
+            C.Slider {
+                Layout.preferredWidth: 250
+                enabled: Kbm.measured
+                from: 5; to: 80; stepSize: 1
+                value: Kbm.cmPerTurn
+                onMoved: Kbm.cmPerTurn = value
+            }
+            Label { text: qsTr("%1 cm (30)").arg(Kbm.cmPerTurn.toFixed(0)); enabled: Kbm.measured }
+
+            Label { Layout.alignment: Qt.AlignRight; text: qsTr("Mouse DPI"); enabled: Kbm.measured }
+            C.Slider {
+                Layout.preferredWidth: 250
+                enabled: Kbm.measured
+                from: 400; to: 6400; stepSize: 100
+                value: Kbm.dpi
+                onMoved: Kbm.dpi = value
+            }
+            Label { text: qsTr("%1 (1000)").arg(Kbm.dpi); enabled: Kbm.measured }
+
+            Label { Layout.alignment: Qt.AlignRight; text: qsTr("Vertical speed"); enabled: Kbm.measured }
+            C.Slider {
+                Layout.preferredWidth: 250
+                enabled: Kbm.measured
+                from: 0.2; to: 1.5; stepSize: 0.05
+                value: Kbm.verticalRatio
+                onMoved: Kbm.verticalRatio = value
+            }
+            Label { text: qsTr("%1 (0.55)").arg(Kbm.verticalRatio.toFixed(2)); enabled: Kbm.measured }
+
+            Label { Layout.alignment: Qt.AlignRight; text: qsTr("Finish fast flicks at full speed"); enabled: Kbm.measured }
+            C.CheckBox {
+                enabled: Kbm.measured
+                checked: Kbm.catchUp
+                onToggled: Kbm.catchUp = checked
+            }
+            Label { text: qsTr("(Checked)"); enabled: Kbm.measured }
+
+            Label { Layout.alignment: Qt.AlignRight; text: qsTr("Measure key") }
+            C.Button {
+                id: calibrateButton
+                Layout.preferredWidth: 170
+                text: Kbm.calibrateKey
+                onClicked: captureDialog.show("mouselook_calibrate", calibrateButton)
+            }
+            Label { text: tab.conflictFor(Kbm.calibrateKey) || qsTr("(N)") }
+
+            Label {
+                Layout.columnSpan: 3
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 8
+                font.bold: true
+                text: Kbm.measured ? qsTr("Without measurements (not used now)") : qsTr("Without measurements")
+            }
 
             Label { Layout.alignment: Qt.AlignRight; text: qsTr("Mouse sensitivity") }
             C.Slider {

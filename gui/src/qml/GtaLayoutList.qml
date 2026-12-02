@@ -44,7 +44,8 @@ GridLayout {
         [qsTr("Confirm / back"), k("cross_alt") + " / " + k("moon_alt"), "✕ / ○"],
         [qsTr("PS button"), k("ps"), "PS"],
         [qsTr("Share"), k("share"), "Share"],
-        [qsTr("Mouse look on/off"), k("mouselook_toggle") || Kbm.toggleKey, ""]
+        [qsTr("Mouse look on/off"), k("mouselook_toggle") || Kbm.toggleKey, ""],
+        [qsTr("Measure the camera"), Kbm.calibrateKey, ""]
     ]
 
     Repeater {

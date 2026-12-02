@@ -31,6 +31,17 @@ static void TestValues()
 	CHECK(k.toggleKey() == "F8" && k.mouseLookEnabled() && k.vehicleDetect() && k.rawInput());
 	k.setRawInput(false);
 	CHECK(!k.rawInput());
+	CHECK(k.calibrateKey() == "N" && k.cmPerTurn() == 30.0 && k.dpi() == 1000 && k.catchUp());
+	CHECK(k.setActionKey("mouselook_calibrate", Qt::Key_H) && k.calibrateKey() == "H");
+	k.setCmPerTurn(1000);
+	CHECK(k.cmPerTurn() == 300.0);
+	CHECK(!k.measured() && k.lookMeasurement().isEmpty());
+	Set(APP, "settings/mouselook_cal_look", "v1;dz=0.06;p=3;0.4:13,0.7:96,1:272");
+	CHECK(k.measured() && k.lookMeasurement() == QString::fromUtf8("up to 272°/s"));
+	Set(APP, "settings/mouselook_cal_aim", "garbage");
+	CHECK(k.aimMeasurement().isEmpty());
+	k.forgetMeasurements();
+	CHECK(!k.measured() && !Has(APP, "settings/mouselook_cal_aim"));
 	k.setSensitivity(99);
 	CHECK(k.sensitivity() == 20.0);
 	k.setSensitivity(-1);

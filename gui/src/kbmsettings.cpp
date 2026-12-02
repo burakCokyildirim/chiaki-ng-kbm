@@ -1,4 +1,5 @@
 #include "kbmsettings.h"
+#include "mouselook_curve.h"
 
 #include <QKeySequence>
 #include <QPair>
@@ -17,7 +18,7 @@ static const QString KEYBOARD_ENABLED = QStringLiteral("settings/keyboard_enable
 static bool IsGlobalAction(const QString &name)
 {
 	return name == QStringLiteral("mouselook_toggle") || name == QStringLiteral("drive_mode_toggle")
-		|| name == QStringLiteral("focus_mode");
+		|| name == QStringLiteral("focus_mode") || name == QStringLiteral("mouselook_calibrate");
 }
 
 // Same as the Windows launcher's defaults (kbm-launcher/Launcher.cs), except on macOS for keys
@@ -96,6 +97,35 @@ void KbmSettings::setVehicleDetect(bool detect) { write("settings/vehicle_detect
 QString KbmSettings::toggleKey() const { return settings.value("keymap/mouselook_toggle", "F8").toString(); }
 QString KbmSettings::vehicleKey() const { return settings.value("keymap/drive_mode_toggle", "V").toString(); }
 QString KbmSettings::focusKey() const { return settings.value("keymap/focus_mode", "CapsLock").toString(); }
+QString KbmSettings::calibrateKey() const { return settings.value("keymap/mouselook_calibrate", KBM_DEFAULT_CALIBRATE_KEY).toString(); }
+// Ranges are the ones StreamSession clamps to
+double KbmSettings::cmPerTurn() const { return std::clamp(number("settings/mouselook_cm360", 30.0), 2.0, 300.0); }
+void KbmSettings::setCmPerTurn(double cm) { write("settings/mouselook_cm360", std::clamp(cm, 2.0, 300.0)); }
+int KbmSettings::dpi() const { return (int)std::clamp(number("settings/mouselook_dpi", 1000.0), 100.0, 50000.0); }
+void KbmSettings::setDpi(int dpi) { write("settings/mouselook_dpi", std::clamp(dpi, 100, 50000)); }
+double KbmSettings::verticalRatio() const { return std::clamp(number("settings/mouselook_vratio", 0.55), 0.1, 3.0); }
+void KbmSettings::setVerticalRatio(double ratio) { write("settings/mouselook_vratio", std::clamp(ratio, 0.1, 3.0)); }
+bool KbmSettings::catchUp() const { return settings.value("settings/mouselook_catchup", true).toBool(); }
+void KbmSettings::setCatchUp(bool on) { write("settings/mouselook_catchup", on); }
+
+static QString Summary(const QVariant &stored)
+{
+	MouseLookCurve curve = MouseLookCurve::Parse(stored.toString().toStdString());
+	if(!curve.Valid())
+		return QString();
+	return QStringLiteral("up to %1°/s").arg(curve.MaxRate(), 0, 'f', 0);
+}
+
+QString KbmSettings::lookMeasurement() const { return Summary(settings.value("settings/mouselook_cal_look")); }
+QString KbmSettings::aimMeasurement() const { return Summary(settings.value("settings/mouselook_cal_aim")); }
+bool KbmSettings::measured() const { return !lookMeasurement().isEmpty(); }
+
+void KbmSettings::forgetMeasurements()
+{
+	settings.remove("settings/mouselook_cal_look");
+	settings.remove("settings/mouselook_cal_aim");
+	emit changed();
+}
 
 bool KbmSettings::setActionKey(const QString &action, int key)
 {

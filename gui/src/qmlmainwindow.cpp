@@ -5,6 +5,7 @@
 #include "chiaki/time.h"
 #include "streamsession.h"
 #include "mouselook_win.h"
+#include "mouselookstatuswidget.h"
 
 #include <qpa/qplatformnativeinterface.h>
 
@@ -2574,6 +2575,11 @@ QmlMainWindow::~QmlMainWindow()
         delete stats_overlay_widget;
         stats_overlay_widget = nullptr;
     }
+    if (mouse_look_status_widget) {
+        mouse_look_status_widget->hide();
+        delete mouse_look_status_widget;
+        mouse_look_status_widget = nullptr;
+    }
 
     drainRenderThread();
 
@@ -2840,6 +2846,8 @@ void QmlMainWindow::updateStatsOverlayGeometry()
 {
     if (stats_overlay_widget)
         stats_overlay_widget->syncGeometry();
+    if (mouse_look_status_widget && mouse_look_status_widget->isVisible())
+        mouse_look_status_widget->syncGeometry();
 }
 
 bool QmlMainWindow::directStream() const
@@ -5164,6 +5172,7 @@ renderer_backend_ready:
 
     backend = new QmlBackend(settings, this);
     stats_overlay_widget = new StatsOverlayWidget(this, backend);
+    mouse_look_status_widget = new MouseLookStatusWidget(this, backend);
     connect(backend, &QmlBackend::sessionChanged, this, [this, exit_app_on_stream_exit](StreamSession *s) {
         const bool preserve_startup_warmup = s && startup_warmup_preserve_next_session_change;
         startup_warmup_preserve_next_session_change = false;

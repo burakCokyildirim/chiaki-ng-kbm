@@ -33,6 +33,8 @@
 #include "settings.h"
 
 #include "mouselook_window.h"
+#include "mouselook_curve.h"
+#include "mouselook_calibration.h"
 
 #include <QObject>
 #include <QImage>
@@ -161,6 +163,7 @@ class StreamSession : public QObject
 	Q_PROPERTY(bool muted READ GetMuted WRITE SetMuted NOTIFY MutedChanged)
 	Q_PROPERTY(bool cantDisplay READ GetCantDisplay NOTIFY CantDisplayChanged)
 	Q_PROPERTY(int framesLost READ GetFramesLost NOTIFY FramesLostChanged)
+	Q_PROPERTY(QString mouseLookStatus READ GetMouseLookStatus NOTIFY MouseLookStatusChanged)
 
 	private:
 		SessionLog log;
@@ -258,6 +261,21 @@ class StreamSession : public QObject
 		QElapsedTimer mouse_look_clock;
 		QTimer *mouse_look_timer;
 		void MouseLookTick();
+
+		// Measured camera response: when present, mouse distance maps to a fixed turn angle
+		MouseLookCurve look_curve, aim_curve;
+		MouseLookTranslator look_translator;
+		double mouse_look_deg_per_count;   // from "cm per 360°" and the mouse's DPI
+		double mouse_look_vertical_ratio;  // game's vertical turn speed relative to horizontal
+		bool mouse_look_catch_up;
+		MouseLookCalibration calibration;
+		QElapsedTimer calibration_clock;
+		bool calibration_driving = false;
+		int calibrate_key;
+		QString mouse_look_status;
+		void CalibrationTick();
+		void SaveCalibration(const MouseLookCalibration::Result &result);
+		void UpdateMouseLookStatus();
 
 		// Vehicle mode: while on, the keys for left stick up/down also press R2/L2 (gas/brake)
 		bool drive_mode;
@@ -400,6 +418,7 @@ class StreamSession : public QObject
 		double GetAveragePacketLoss()	{ return average_packet_loss; }
 		quint64 DecoderFlushGeneration() const { return decoder_flush_generation.loadRelaxed(); }
 		int GetFramesLost()		{ return frames_lost; }
+		QString GetMouseLookStatus() const { return mouse_look_status; }
 		bool GetMuted()	{ return muted; }
 		void SetMuted(bool enable)	{ if (enable != muted) ToggleMute(); }
 		void SetAudioVolume(int volume) { audio_volume = volume; }
@@ -448,6 +467,7 @@ class StreamSession : public QObject
 		void MeasuredBitrateChanged();
 		void AveragePacketLossChanged();
 		void FramesLostChanged();
+		void MouseLookStatusChanged();
 		void MutedChanged();
 		void CantDisplayChanged(bool cant_display);
 		void FecFailure();

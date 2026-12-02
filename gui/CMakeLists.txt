@@ -30,6 +30,12 @@ set(SOURCE_FILES
 	src/kbmsettings.cpp
 	include/mouselook_win.h
 	include/mouselook_window.h
+	include/mouselook_curve.h
+	src/mouselook_curve.cpp
+	include/mouselook_calibration.h
+	src/mouselook_calibration.cpp
+	include/mouselookstatuswidget.h
+	src/mouselookstatuswidget.cpp
 	src/mouselook_win.cpp
 	include/sessionlog.h
 	src/sessionlog.cpp
@@ -167,7 +173,10 @@ install(FILES chiaking.png DESTINATION share/icons/hicolor/512x512/apps)
 install(FILES io.github.streetpea.Chiaki4deck.appdata.xml DESTINATION share/metainfo)
 
 if(CHIAKI_ENABLE_TESTS)
-	add_executable(kbmsettings-test EXCLUDE_FROM_ALL include/kbmsettings.h src/kbmsettings.cpp test/kbmsettings_test.cpp)
+	add_executable(kbmsettings-test EXCLUDE_FROM_ALL include/kbmsettings.h src/kbmsettings.cpp include/mouselook_curve.h src/mouselook_curve.cpp test/kbmsettings_test.cpp)
 	target_include_directories(kbmsettings-test PRIVATE include)
 	target_link_libraries(kbmsettings-test Qt::Core Qt::Gui)
+	add_executable(mouselook-test EXCLUDE_FROM_ALL include/mouselook_curve.h src/mouselook_curve.cpp include/mouselook_calibration.h src/mouselook_calibration.cpp test/mouselook_test.cpp)
+	target_include_directories(mouselook-test PRIVATE include)
+	set_target_properties(mouselook-test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 endif()
