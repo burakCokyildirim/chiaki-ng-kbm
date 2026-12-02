@@ -69,6 +69,14 @@ Item {
             }
             Label { text: qsTr("(Checked)") }
 
+            Label { Layout.alignment: Qt.AlignRight; text: qsTr("Raw mouse input (ignores macOS pointer speed and acceleration)"); visible: Qt.platform.os === "osx" }
+            C.CheckBox {
+                visible: Qt.platform.os === "osx"
+                checked: Kbm.rawInput
+                onToggled: Kbm.rawInput = checked
+            }
+            Label { text: qsTr("(Checked)"); visible: Qt.platform.os === "osx" }
+
             Label { Layout.alignment: Qt.AlignRight; text: qsTr("Mouse sensitivity") }
             C.Slider {
                 Layout.preferredWidth: 250

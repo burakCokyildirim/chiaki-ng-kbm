@@ -7737,6 +7737,11 @@ void QmlMainWindow::updateMouseLookCapture()
     bool want = session && !grab_input && isActive() && session->MouseLookActive();
     if (want) {
         // Re-clip every tick: the window may have moved or gone fullscreen
+#ifdef Q_OS_MACOS
+        if (!mouse_look_captured)
+            MouseLookSetRawInput(QSettings(QStringLiteral("Chiaki"), QStringLiteral("Chiaki"))
+                    .value("settings/mouselook_raw_input", true).toBool());
+#endif
         MouseLookClipCursor(reinterpret_cast<void *>(winId()), true);
         if (!mouse_look_captured)
             setCursor(Qt::BlankCursor);

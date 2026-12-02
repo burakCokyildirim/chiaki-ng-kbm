@@ -24,6 +24,7 @@ class KbmSettings : public QObject
 	Q_PROPERTY(double curve READ curve WRITE setCurve NOTIFY changed)
 	Q_PROPERTY(double smoothing READ smoothing WRITE setSmoothing NOTIFY changed)
 	Q_PROPERTY(bool invertY READ invertY WRITE setInvertY NOTIFY changed)
+	Q_PROPERTY(bool rawInput READ rawInput WRITE setRawInput NOTIFY changed)
 	Q_PROPERTY(bool vehicleDetect READ vehicleDetect WRITE setVehicleDetect NOTIFY changed)
 	Q_PROPERTY(QString toggleKey READ toggleKey NOTIFY changed)
 	Q_PROPERTY(QString vehicleKey READ vehicleKey NOTIFY changed)
@@ -46,6 +47,8 @@ class KbmSettings : public QObject
 		void setSmoothing(double value);
 		bool invertY() const;
 		void setInvertY(bool invert);
+		bool rawInput() const;
+		void setRawInput(bool raw);
 		bool vehicleDetect() const;
 		void setVehicleDetect(bool detect);
 		QString toggleKey() const;

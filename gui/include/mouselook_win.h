@@ -42,4 +42,8 @@ void MouseLookBeep(bool on);
 typedef bool (*MouseLookRawCallback)(void *ctx, int dx, int dy, uint16_t button_flags);
 void MouseLookSetRawCallback(MouseLookRawCallback cb, void *ctx);
 
+// macOS only: use raw movement (not affected by pointer speed or acceleration) when the
+// mouse reports it. Read when capture starts. No-op on other platforms.
+void MouseLookSetRawInput(bool raw);
+
 #endif

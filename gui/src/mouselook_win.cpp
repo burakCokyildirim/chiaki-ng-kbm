@@ -78,6 +78,7 @@ void MouseLookBeep(bool on)
 }
 
 void MouseLookSetRawCallback(MouseLookRawCallback, void *) {}
+void MouseLookSetRawInput(bool) {}
 
 #elif !defined(__APPLE__)
 // macOS implementations live in mouselook_mac.mm
@@ -87,5 +88,6 @@ bool MouseLookParseRawInput(void *, int *, int *, uint16_t *) { return false; }
 void MouseLookClipCursor(void *, bool) {}
 void MouseLookBeep(bool) {}
 void MouseLookSetRawCallback(MouseLookRawCallback, void *) {}
+void MouseLookSetRawInput(bool) {}
 
 #endif

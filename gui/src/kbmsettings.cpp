@@ -89,6 +89,8 @@ double KbmSettings::smoothing() const { return std::clamp(number("settings/mouse
 void KbmSettings::setSmoothing(double value) { write("settings/mouselook_smoothing", std::clamp(value, 0.0, 0.95)); }
 bool KbmSettings::invertY() const { return settings.value("settings/mouselook_invert_y", false).toBool(); }
 void KbmSettings::setInvertY(bool invert) { write("settings/mouselook_invert_y", invert); }
+bool KbmSettings::rawInput() const { return settings.value("settings/mouselook_raw_input", true).toBool(); }
+void KbmSettings::setRawInput(bool raw) { write("settings/mouselook_raw_input", raw); }
 bool KbmSettings::vehicleDetect() const { return settings.value("settings/vehicle_detect", true).toBool(); }
 void KbmSettings::setVehicleDetect(bool detect) { write("settings/vehicle_detect", detect); }
 QString KbmSettings::toggleKey() const { return settings.value("keymap/mouselook_toggle", "F8").toString(); }

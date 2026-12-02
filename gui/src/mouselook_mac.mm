@@ -19,6 +19,7 @@
 
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <GameController/GameController.h>
 
 #include <cmath>
 #include <cstdio>
@@ -32,6 +33,17 @@ id g_monitor = nil;
 void *g_view = nullptr; // NSView * of the stream window, not retained
 bool g_captured = false;
 bool g_coalescing_before = true;
+
+// Raw movement from GameController's GCMouse: not affected by macOS pointer speed or
+// acceleration. NSEvent movement is ignored while raw packets keep arriving; when they stop
+// (no GCMouse, a device that doesn't report one, a mouse unplugged) NSEvent deltas take over.
+constexpr CFTimeInterval RAW_FRESH = 0.1;
+bool g_raw_wanted = true;
+CFAbsoluteTime g_raw_last = 0;
+id g_raw_observer = nil;
+double g_raw_rem_x = 0.0;
+double g_raw_rem_y = 0.0;
+long g_dbg_raw = 0;
 uint32_t g_swallowed_down = 0; // buttons whose press was kept from Qt: keep their release too
 double g_rem_x = 0.0;
 double g_rem_y = 0.0;
@@ -130,11 +142,13 @@ bool CursorInside(NSView *view)
 	return NSPointInRect(NSEvent.mouseLocation, r);
 }
 
-void DebugPacket(int dx, int dy)
+void DebugPacket(int dx, int dy, bool raw)
 {
 	if(!g_debug)
 		return;
 	g_dbg_packets++;
+	if(raw)
+		g_dbg_raw++;
 	g_dbg_sum_x += dx;
 	g_dbg_sum_y += dy;
 	CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
@@ -144,10 +158,11 @@ void DebugPacket(int dx, int dy)
 	g_dbg_last_packet = now;
 	if(now - g_dbg_last >= 1.0)
 	{
-		fprintf(stderr, "[mouselook] packets=%ld sum_dx=%ld sum_dy=%ld captured=%d secs=%.1f max_gap_ms=%.0f\n",
-				g_dbg_packets, g_dbg_sum_x, g_dbg_sum_y, g_captured ? 1 : 0,
+		fprintf(stderr, "[mouselook] packets=%ld sum_dx=%ld sum_dy=%ld captured=%d raw=%ld secs=%.1f max_gap_ms=%.0f\n",
+				g_dbg_packets, g_dbg_sum_x, g_dbg_sum_y, g_captured ? 1 : 0, g_dbg_raw,
 				g_dbg_last > 0 ? now - g_dbg_last : 0.0, g_dbg_max_gap * 1000);
 		g_dbg_max_gap = 0;
+		g_dbg_raw = 0;
 		g_dbg_packets = g_dbg_sum_x = g_dbg_sum_y = 0;
 		g_dbg_last = now;
 	}
@@ -172,7 +187,8 @@ NSEvent *HandleEvent(NSEvent *event)
 
 	int dx = 0;
 	int dy = 0;
-	if(IsMoveEvent(event.type))
+	bool raw_active = g_raw_wanted && CFAbsoluteTimeGetCurrent() - g_raw_last < RAW_FRESH;
+	if(IsMoveEvent(event.type) && !raw_active)
 	{
 		// Deltas are in points and fractional on some devices: carry the remainder over
 		double fx = event.deltaX + g_rem_x;
@@ -187,10 +203,74 @@ NSEvent *HandleEvent(NSEvent *event)
 	if(!g_cb(g_ctx, dx, dy, flags))
 		return (up && swallow) ? nil : event;
 	if(dx || dy || flags)
-		DebugPacket(dx, dy);
+		DebugPacket(dx, dy, false);
 	if(down)
 		g_swallowed_down |= bit;
 	return swallow ? nil : event;
+}
+
+void HandleRawMove(float delta_x, float delta_y)
+{
+	if(!g_raw_wanted || !g_captured || !g_cb)
+		return;
+	// Like NSEvents for other windows: a dialog in front gets the mouse
+	NSView *view = View();
+	if(view && NSApp.keyWindow != view.window)
+		return;
+	g_raw_last = CFAbsoluteTimeGetCurrent();
+	// GameController's y axis points up, NSEvent's (and the stick math's) down
+	double fx = delta_x + g_raw_rem_x;
+	double fy = -delta_y + g_raw_rem_y;
+	int dx = (int)std::trunc(fx);
+	int dy = (int)std::trunc(fy);
+	g_raw_rem_x = fx - dx;
+	g_raw_rem_y = fy - dy;
+	if((dx || dy) && g_cb(g_ctx, dx, dy, 0))
+		DebugPacket(dx, dy, true);
+}
+
+void WatchRawMouse(GCMouse *mouse) API_AVAILABLE(macos(11.0))
+{
+	mouse.handlerQueue = dispatch_get_main_queue();
+	mouse.mouseInput.mouseMovedHandler = ^(GCMouseInput *, float delta_x, float delta_y) {
+		HandleRawMove(delta_x, delta_y);
+	};
+}
+
+void StartRawMouse()
+{
+	if(@available(macOS 11.0, *))
+	{
+		if(g_raw_observer)
+			return;
+		for(GCMouse *mouse in GCMouse.mice)
+			WatchRawMouse(mouse);
+		id observer = [NSNotificationCenter.defaultCenter addObserverForName:GCMouseDidConnectNotification
+			object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+				WatchRawMouse((GCMouse *)note.object);
+			}];
+#if __has_feature(objc_arc)
+		g_raw_observer = observer;
+#else
+		g_raw_observer = [observer retain];
+#endif
+	}
+}
+
+void StopRawMouse()
+{
+	if(@available(macOS 11.0, *))
+	{
+		if(!g_raw_observer)
+			return;
+		[NSNotificationCenter.defaultCenter removeObserver:g_raw_observer];
+#if !__has_feature(objc_arc)
+		[g_raw_observer release];
+#endif
+		g_raw_observer = nil;
+		for(GCMouse *mouse in GCMouse.mice)
+			mouse.mouseInput.mouseMovedHandler = nil;
+	}
 }
 
 void RemoveMonitor()
@@ -225,6 +305,7 @@ bool MouseLookRegisterRawInput(void *nsview)
 	}];
 	if(!monitor)
 		return false;
+	StartRawMouse();
 #if __has_feature(objc_arc)
 	g_monitor = monitor;
 #else
@@ -250,6 +331,7 @@ void MouseLookClipCursor(void *nsview, bool on)
 			g_captured = false;
 		}
 		g_rem_x = g_rem_y = 0.0;
+		g_raw_rem_x = g_raw_rem_y = 0.0;
 		return;
 	}
 
@@ -298,9 +380,15 @@ void MouseLookSetRawCallback(MouseLookRawCallback cb, void *ctx)
 	g_ctx = ctx;
 	if(!cb)
 	{
+		StopRawMouse();
 		RemoveMonitor();
 		g_view = nullptr;
 	}
+}
+
+void MouseLookSetRawInput(bool raw)
+{
+	g_raw_wanted = raw;
 }
 
 #endif

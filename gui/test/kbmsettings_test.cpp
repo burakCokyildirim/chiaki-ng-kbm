@@ -28,7 +28,9 @@ static void TestValues()
 	Clear();
 	KbmSettings k(ORG, APP);
 	CHECK(k.sensitivity() == KBM_DEFAULT_SENSITIVITY);
-	CHECK(k.toggleKey() == "F8" && k.mouseLookEnabled() && k.vehicleDetect());
+	CHECK(k.toggleKey() == "F8" && k.mouseLookEnabled() && k.vehicleDetect() && k.rawInput());
+	k.setRawInput(false);
+	CHECK(!k.rawInput());
 	k.setSensitivity(99);
 	CHECK(k.sensitivity() == 20.0);
 	k.setSensitivity(-1);
