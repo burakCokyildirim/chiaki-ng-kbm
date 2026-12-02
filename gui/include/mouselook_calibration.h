@@ -37,6 +37,7 @@ class MouseLookCalibration
 		Output Tick(double now);
 		const std::string &Text() const { return text; }
 		bool TakeResult(Result *out);  // a finished run, once
+		std::vector<std::string> TakeLog(); // what each deflection measured, for the session log
 
 	private:
 		enum class Phase { Idle, Intro, Rest, Spin, Offer, Message };
@@ -52,6 +53,7 @@ class MouseLookCalibration
 		bool has_result = false;
 		Result result;
 		std::string text;
+		std::vector<std::string> log;
 		std::string key_calibrate = "N";
 		std::string key_cancel = "G";
 

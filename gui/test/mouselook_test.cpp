@@ -47,12 +47,12 @@ static void TestFitAndInverse()
 	// One measurement off by half (a press missed on a long, single turn) is left out
 	std::vector<MouseLookCurve::Point> bad = pts;
 	for(MouseLookCurve::Point &p : bad)
-		if(p.stick == 0.58)
+		if(p.stick == 0.6)
 			p.rate /= 2.0;
 	MouseLookCurve o = MouseLookCurve::Fit(bad);
 	CHECK(o.Valid() && o.points.size() == pts.size() - 1);
 	NEAR(o.power, 3.0, 0.15);
-	NEAR(o.Rate(0.58), GameRate(0.58), GameRate(0.58) * 0.06);
+	NEAR(o.Rate(0.6), GameRate(0.6), GameRate(0.6) * 0.06);
 
 	// Two usable points, or points that don't speed up, are not enough
 	CHECK(!MouseLookCurve::Fit({ { 1.0, 200 }, { 0.7, 80 } }).Valid());
@@ -227,13 +227,14 @@ static void TestCalibration()
 	CHECK(got_aim && aim.kind == MouseLookCalibration::Kind::Aim);
 	NEAR(aim.curve.MaxRate(), 272.0 * 0.55, 272.0 * 0.55 * 0.04);
 	CHECK(!both.Driving());
+	CHECK(!both.TakeLog().empty());
 
 	// A missed press (the third crossing) and uneven reactions still give the right rates
 	MouseLookCalibration miss;
 	res = Measure(miss, now, [](double s, double) { return GameRate(s); }, &got, 0.2, 3, 0.07);
 	CHECK(got && !res.acceleration);
 	NEAR(res.curve.MaxRate(), 272.0, 272.0 * 0.05);
-	NEAR(res.curve.Rate(0.58), GameRate(0.58), GameRate(0.58) * 0.08);
+	NEAR(res.curve.Rate(0.6), GameRate(0.6), GameRate(0.6) * 0.08);
 
 	// A missed press at the start of a deflection is not mistaken for acceleration
 	MouseLookCalibration first;
@@ -248,7 +249,7 @@ static void TestCalibration()
 		return s >= 0.84 ? r * std::min(1.0 + held * 0.4, 2.0) : r;
 	}, &got);
 	CHECK(got && res.acceleration);
-	NEAR(res.curve.MaxStick(), 0.7, 1e-9);
+	NEAR(res.curve.MaxStick(), 0.8, 1e-9);
 
 	// A game that speeds up at every deflection: measuring says so, with or without a curve
 	MouseLookCalibration all;

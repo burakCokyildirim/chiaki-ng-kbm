@@ -1271,6 +1271,8 @@ void StreamSession::CalibrationTick()
 	}
 	else
 		capture_lost_at = -1.0;
+	for(const std::string &line : calibration.TakeLog())
+		CHIAKI_LOGI(GetChiakiLog(), "Mouse look measuring: %s", line.c_str());
 	MouseLookCalibration::Result result;
 	if(calibration.TakeResult(&result))
 		SaveCalibration(result);

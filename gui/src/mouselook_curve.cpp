@@ -157,7 +157,7 @@ MouseLookCurve MouseLookCurve::Fit(std::vector<Point> measured)
 			double d = std::log(p.rate) - (icept + slope * std::log(p.stick - dz));
 			err += d * d;
 		}
-		if(slope > 0.3 && slope < 8.0 && err < best_err)
+		if(slope > 0.8 && slope < 5.0 && err < best_err)
 		{
 			best_err = err;
 			best_dz = dz;

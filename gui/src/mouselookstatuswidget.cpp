@@ -8,6 +8,8 @@
 #include <QVBoxLayout>
 #include <QWindow>
 
+#include <algorithm>
+
 MouseLookStatusWidget::MouseLookStatusWidget(QmlMainWindow *owner, QmlBackend *backend)
 	: QWidget(nullptr), owner(owner)
 {
@@ -31,7 +33,6 @@ MouseLookStatusWidget::MouseLookStatusWidget(QmlMainWindow *owner, QmlBackend *b
 	label->setFont(font);
 	label->setWordWrap(true);
 	label->setAlignment(Qt::AlignCenter);
-	label->setMaximumWidth(720);
 	panel_layout->addWidget(label);
 	outer->addWidget(panel, 0, Qt::AlignHCenter | Qt::AlignTop);
 	outer->addStretch(1);
@@ -65,6 +66,13 @@ void MouseLookStatusWidget::refresh()
 {
 	QString text = session ? session->GetMouseLookStatus() : QString();
 	label->setText(text);
+	if(!text.isEmpty() && owner)
+	{
+		// A wrapped label doesn't grow by itself inside this layout: size it for its text
+		int width = std::max(280, std::min(owner->width() - 120, 860));
+		label->setFixedWidth(width);
+		label->setFixedHeight(label->heightForWidth(width));
+	}
 	if(text.isEmpty())
 	{
 		if(QWindow *w = windowHandle())

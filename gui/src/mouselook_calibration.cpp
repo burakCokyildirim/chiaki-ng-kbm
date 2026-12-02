@@ -6,14 +6,15 @@
 
 static constexpr double REST_S = 0.6;          // stick released between deflections
 static constexpr double SETTLE_S = 0.5;        // presses this soon after a new deflection are ignored
-static constexpr double PRESS_TIMEOUT_S = 40.0; // no press for this long: this and lower deflections are too slow
+static constexpr double PRESS_TIMEOUT_S = 50.0; // no press for this long: this and lower deflections are too slow
 static constexpr double OFFER_S = 15.0;
-static constexpr size_t MAX_PRESSES = 6;
+static constexpr size_t MAX_PRESSES = 7;
 
 const std::vector<double> &MouseLookCalibration::Levels()
 {
-	// Fastest first: lower deflections turn slower and may be too slow to time
-	static const std::vector<double> levels = { 1.0, 0.85, 0.7, 0.58, 0.48, 0.4 };
+	// Fastest first: lower deflections turn slower and may be too slow to time. Games turn
+	// slowly below about half deflection, so the steps are closer together above it.
+	static const std::vector<double> levels = { 1.0, 0.9, 0.8, 0.7, 0.6, 0.5 };
 	return levels;
 }
 
@@ -85,8 +86,11 @@ void MouseLookCalibration::Press(double now)
 			UpdateText();
 			if(marks.size() >= 2)
 			{
+				// Fast turns need four presses, so a game that speeds up can be told apart; a
+				// single slow turn is enough
+				size_t n = marks.size();
 				double span = marks.back() - marks.front();
-				if(span >= 6.0 || (marks.size() >= 3 && span >= 3.0) || marks.size() >= MAX_PRESSES)
+				if(n >= MAX_PRESSES || (n >= 4 && span >= 3.0) || (n >= 3 && span >= 6.0) || span >= 12.0)
 					LevelDone(now);
 			}
 			return;
@@ -124,9 +128,18 @@ void MouseLookCalibration::LevelDone(double now)
 		bool ramp = d.front() > rest * 1.25 && rest_max <= rest_min * 1.08;
 		speeding = shrinking || ramp;
 	}
+	char line[200];
+	std::snprintf(line, sizeof(line), "%s stick %.2f, intervals", KindName().c_str(), Levels()[level]);
+	std::string detail = line;
+	for(double x : d)
+	{
+		std::snprintf(line, sizeof(line), " %.2f", x);
+		detail += line;
+	}
 	if(speeding)
 	{
 		accelerating = true;
+		log.push_back(detail + " s: speeds up, left out");
 		NextLevel(now);
 		return;
 	}
@@ -142,6 +155,7 @@ void MouseLookCalibration::LevelDone(double now)
 	}
 	if(!even && !retried)
 	{
+		log.push_back(detail + " s: uneven, once more");
 		// Uneven presses: once more at this deflection, from a standstill
 		retried = true;
 		marks.clear();
@@ -151,7 +165,14 @@ void MouseLookCalibration::LevelDone(double now)
 		return;
 	}
 	if(even)
-		stable.push_back({ Levels()[level], 360.0 * turns / (marks.back() - marks.front()) });
+	{
+		double rate = 360.0 * turns / (marks.back() - marks.front());
+		stable.push_back({ Levels()[level], rate });
+		std::snprintf(line, sizeof(line), " s: %.0f turns, %.1f°/s", turns, rate);
+		log.push_back(detail + line);
+	}
+	else
+		log.push_back(detail + " s: uneven again, left out");
 	NextLevel(now);
 }
 
@@ -169,14 +190,14 @@ void MouseLookCalibration::FinishRun(double now)
 	MouseLookCurve curve = MouseLookCurve::Fit(stable);
 	if(!curve.Valid() && accelerating)
 	{
-		ShowMessage("The game speeds the camera up while the stick is held, so there is no steady speed to measure. Lower its look/aim acceleration setting, then press "
+		ShowMessage("The game speeds the camera up while the stick is held,\nso there is no steady speed to measure. Lower its acceleration\nsetting, then press "
 				+ key_calibrate + " to measure again.", now, 12.0);
 		return;
 	}
 	if(!curve.Valid())
 	{
-		ShowMessage(KindName() + " measuring failed: too few full turns timed. Press " + key_calibrate
-				+ " to start again, facing an object you can follow.", now, 10.0);
+		ShowMessage(KindName() + " measuring failed: too few turns timed.\nPress " + key_calibrate
+				+ " to start again.", now, 10.0);
 		return;
 	}
 	has_result = true;
@@ -187,12 +208,12 @@ void MouseLookCalibration::FinishRun(double now)
 	std::snprintf(buf, sizeof(buf), "%s measured: up to %.0f°/s.", KindName().c_str(), curve.MaxRate());
 	std::string done = buf;
 	if(accelerating)
-		done += " The game speeds up when the stick is held; lower its acceleration setting for steadier aim.";
+		done += "\nThe game speeds the camera up when the stick is held; a lower acceleration setting in the game gives steadier aim.";
 	if(kind == Kind::Look)
 	{
 		phase = Phase::Offer;
 		phase_start = now;
-		text = done + "  To measure aiming too, equip a weapon and press " + key_calibrate + ".";
+		text = done + "\nTo measure aiming too: take out a weapon, then press " + key_calibrate + ".";
 		return;
 	}
 	ShowMessage(done + " Saved.", now, 6.0);
@@ -220,22 +241,21 @@ void MouseLookCalibration::UpdateText()
 	switch(phase)
 	{
 		case Phase::Intro:
-			text = "Measuring how the game turns (" + KindName() + "). Stand still and put a tall, distinct object at the centre of the screen. Press "
-				+ key_calibrate + " to start (" + key_cancel + " turns mouse look off and stops).";
+			text = "Measuring the camera: " + KindName() + "\nStand still. Put an object at the centre of the screen\n(a compass letter works too).\n"
+				"Press " + key_calibrate + " to start.  " + key_cancel + " stops.";
 			break;
 		case Phase::Rest:
 		case Phase::Spin:
-			std::snprintf(buf, sizeof(buf), "%s %zu/%zu: ", KindName().c_str(), level + 1, Levels().size());
+			std::snprintf(buf, sizeof(buf), "%s  %zu/%zu", KindName().c_str(), level + 1, Levels().size());
 			text = buf;
-			text += "press " + key_calibrate + " each time your object passes the centre";
 			if(retried && marks.empty())
-				text += " (once more: the presses were uneven)";
+				text += "  (once more: uneven presses)";
+			text += "\nPress " + key_calibrate + " each time the object passes the centre.";
 			if(phase == Phase::Spin && !marks.empty())
 			{
-				std::snprintf(buf, sizeof(buf), " (%zu)", marks.size());
+				std::snprintf(buf, sizeof(buf), "\nPresses: %zu", marks.size());
 				text += buf;
 			}
-			text += ".";
 			break;
 		default:
 			break;
@@ -279,6 +299,9 @@ MouseLookCalibration::Output MouseLookCalibration::Tick(double now)
 			double since = now - (marks.empty() ? phase_start : marks.back());
 			if(since >= PRESS_TIMEOUT_S)
 			{
+				char line[120];
+				std::snprintf(line, sizeof(line), "%s stick %.2f: no press for %.0f s, stopping here", KindName().c_str(), Levels()[level], PRESS_TIMEOUT_S);
+				log.push_back(line);
 				// Too slow to time: lower deflections are slower still
 				FinishRun(now);
 				out.stick = 0.0;
@@ -299,5 +322,12 @@ void MouseLookCalibration::Reset()
 void MouseLookCalibration::Interrupt(double now)
 {
 	if(Driving())
-		ShowMessage("Measuring stopped: the stream window lost focus. Press " + key_calibrate + " to start again.", now, 8.0);
+		ShowMessage("Measuring stopped: the stream window lost focus.\nPress " + key_calibrate + " to start again.", now, 8.0);
+}
+
+std::vector<std::string> MouseLookCalibration::TakeLog()
+{
+	std::vector<std::string> out;
+	out.swap(log);
+	return out;
 }
