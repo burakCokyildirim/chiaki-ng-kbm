@@ -1218,7 +1218,9 @@ void StreamSession::MouseLookTick()
 	if(curve)
 	{
 		double sx, sy;
-		look_translator.Translate(*curve, mouse_look_vertical_ratio, mouse_look_catch_up,
+		// The speed-up is measured while looking around; aiming uses it too
+		const MouseLookCurve &speedup = curve->lag > 0.0 || curve->ramp > 0.0 ? *curve : look_curve;
+		look_translator.Translate(*curve, mouse_look_vertical_ratio, mouse_look_catch_up, speedup.lag, speedup.ramp,
 				mouse_look_smooth_x * 1000.0 * mouse_look_deg_per_count,
 				mouse_look_smooth_y * 1000.0 * mouse_look_deg_per_count, dt, &sx, &sy);
 		if(mouse_look_invert_y)
@@ -1394,6 +1396,9 @@ void StreamSession::HandleKeyboardEvent(QKeyEvent *event)
 				chiaki_controller_state_set_idle(&mouse_state);
 				SendFeedbackState();
 			}
+			// With a look measurement, a new run only times quick turns and keeps the curve;
+			// with Shift it measures everything again
+			calibration.SetExisting(event->modifiers() & Qt::ShiftModifier ? MouseLookCurve() : look_curve);
 			calibration.Press(calibration_clock.elapsed() / 1000.0);
 			CalibrationTick();
 		}

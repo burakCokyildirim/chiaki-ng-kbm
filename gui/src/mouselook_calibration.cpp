@@ -40,6 +40,109 @@ std::string MouseLookCalibration::KindName() const
 	return kind == Kind::Look ? "LOOK" : "AIM";
 }
 
+double MouseLookCalibration::LagFromBursts(double burst_rate, double full_rate, double on_s)
+{
+	if(!(burst_rate > 0.0) || !(full_rate > 0.0))
+		return 0.0;
+	// A camera that speeds up with time constant t and stops at once turns, per burst of
+	// length P, rate * (P - t * (1 - e^(-P/t))). k is that over rate * P.
+	const double p = on_s;
+	double k = burst_rate / (full_rate * p / (on_s + BURST_OFF_S));
+	if(k >= 0.97)
+		return 0.0;
+	k = std::max(k, 0.02);
+	auto fraction = [p](double t) { return 1.0 - t / p * (1.0 - std::exp(-p / t)); };
+	double lo = 1e-4, hi = 3.0;
+	for(int i = 0; i < 60; i++)
+	{
+		double mid = 0.5 * (lo + hi);
+		if(fraction(mid) > k)
+			lo = mid;
+		else
+			hi = mid;
+	}
+	return 0.5 * (lo + hi);
+}
+
+bool MouseLookCalibration::FitSpeedup(double full_rate, double rate_short, double rate_long, double *lag, double *ramp)
+{
+	*lag = *ramp = 0.0;
+	struct Obs { double on, k; };
+	std::vector<Obs> obs;
+	const std::pair<double, double> bursts[] = { { SHORT_BURST_S, rate_short }, { LONG_BURST_S, rate_long } };
+	for(const auto &b : bursts)
+	{
+		if(!(b.second > 0.0) || !(full_rate > 0.0))
+			continue;
+		// Share of what steady full stick would turn in the same time. Below 5% the camera hardly
+		// moved, which is no basis for a model.
+		double k = b.second / (full_rate * b.first / (b.first + BURST_OFF_S));
+		if(k >= 0.05)
+			obs.push_back({ b.first, std::min(k, 1.2) });
+	}
+	if(obs.empty())
+		return false;
+	bool full = true;
+	for(const Obs &o : obs)
+		full = full && o.k >= 0.95;
+	if(full)
+		return true; // turns at full speed at once (or coasts on): nothing to make up for
+
+	auto k_gradual = [](double t, double p) { return 1.0 - t / p * (1.0 - std::exp(-p / t)); };
+	auto k_steady = [](double t, double p) { return p <= t ? p / (2.0 * t) : 1.0 - t / (2.0 * p); };
+	double err_gradual = 1e9, t_gradual = 0.0, err_steady = 1e9, t_steady = 0.0;
+	for(double t = 0.005; t <= MouseLookCurve::MAX_SPEEDUP_S + 1e-9; t += 0.0025)
+	{
+		double eg = 0.0, es = 0.0;
+		for(const Obs &o : obs)
+		{
+			double a = k_gradual(t, o.on) - o.k, b = k_steady(t, o.on) - o.k;
+			eg += a * a;
+			es += b * b;
+		}
+		if(eg < err_gradual)
+		{
+			err_gradual = eg;
+			t_gradual = t;
+		}
+		if(es < err_steady)
+		{
+			err_steady = es;
+			t_steady = t;
+		}
+	}
+	// With one burst length both fit exactly; the steady model is the safer guess then, as it
+	// never assumes the camera is still behind long after the stick went out
+	if(obs.size() >= 2 && err_gradual < err_steady)
+		*lag = t_gradual;
+	else
+		*ramp = t_steady;
+	// At the end of the range: slower than any camera speed-up, likely missed presses
+	if(*lag >= MouseLookCurve::MAX_SPEEDUP_S - 0.01 || *ramp >= MouseLookCurve::MAX_SPEEDUP_S - 0.01)
+	{
+		*lag = *ramp = 0.0;
+		return false;
+	}
+	return true;
+}
+
+bool MouseLookCalibration::Speedup(double *lag, double *ramp) const
+{
+	return FitSpeedup(full_rate, rate_short, rate_long, lag, ramp);
+}
+
+std::string MouseLookCalibration::SpeedupText(double lag, double ramp)
+{
+	char buf[160];
+	if(lag > 0.0)
+		std::snprintf(buf, sizeof(buf), "The camera speeds up gradually (about %.2f s); mouse look makes up for it.", lag);
+	else if(ramp > 0.0)
+		std::snprintf(buf, sizeof(buf), "The camera needs about %.2f s to reach full speed; mouse look makes up for it.", ramp);
+	else
+		std::snprintf(buf, sizeof(buf), "The camera turns at full speed at once.");
+	return buf;
+}
+
 void MouseLookCalibration::StartRun(Kind k, double now)
 {
 	kind = k;
@@ -50,7 +153,34 @@ void MouseLookCalibration::StartRun(Kind k, double now)
 	stable.clear();
 	accelerating = false;
 	retried = false;
+	full_rate = 0.0;
+	rate_short = rate_long = -1.0;
+	steps.clear();
+	quick = kind == Kind::Look && existing.Valid();
+	for(double s : Levels())
+	{
+		steps.push_back({ s, 0.0 });
+		// Bursts right after full stick: they need its rate
+		if(kind == Kind::Look && s == 1.0)
+		{
+			steps.push_back({ 1.0, SHORT_BURST_S });
+			steps.push_back({ 1.0, LONG_BURST_S });
+			if(quick)
+				break;
+		}
+	}
 	UpdateText();
+}
+
+std::string MouseLookCalibration::StepName() const
+{
+	char buf[64];
+	const Step &st = steps[level];
+	if(st.burst > 0.0)
+		std::snprintf(buf, sizeof(buf), "bursts of %.2f s", st.burst);
+	else
+		std::snprintf(buf, sizeof(buf), "stick %.2f", st.stick);
+	return buf;
 }
 
 void MouseLookCalibration::StartLevel(double now)
@@ -112,7 +242,7 @@ void MouseLookCalibration::LevelDone(double now)
 	// out of the curve. Both need three intervals: with two, ordinary differences in reaction
 	// time look the same.
 	bool speeding = false;
-	if(!skipped && d.size() >= 3)
+	if(!skipped && d.size() >= 3 && !(steps[level].burst > 0.0))
 	{
 		bool shrinking = d.front() > d.back() * 1.35;
 		for(size_t i = 1; i < d.size(); i++)
@@ -129,7 +259,7 @@ void MouseLookCalibration::LevelDone(double now)
 		speeding = shrinking || ramp;
 	}
 	char line[200];
-	std::snprintf(line, sizeof(line), "%s stick %.2f, intervals", KindName().c_str(), Levels()[level]);
+	std::snprintf(line, sizeof(line), "%s %s, intervals", KindName().c_str(), StepName().c_str());
 	std::string detail = line;
 	for(double x : d)
 	{
@@ -167,8 +297,20 @@ void MouseLookCalibration::LevelDone(double now)
 	if(even)
 	{
 		double rate = 360.0 * turns / (marks.back() - marks.front());
-		stable.push_back({ Levels()[level], rate });
-		std::snprintf(line, sizeof(line), " s: %.0f turns, %.1f°/s", turns, rate);
+		const Step &st = steps[level];
+		if(st.burst > 0.0)
+		{
+			(st.burst == SHORT_BURST_S ? rate_short : rate_long) = rate;
+			std::snprintf(line, sizeof(line), " s: %.0f turns, %.1f°/s (%.0f%% of steady full stick)", turns, rate,
+					full_rate > 0.0 ? 100.0 * rate / (full_rate * st.burst / (st.burst + BURST_OFF_S)) : 0.0);
+		}
+		else
+		{
+			stable.push_back({ st.stick, rate });
+			if(st.stick == 1.0)
+				full_rate = rate;
+			std::snprintf(line, sizeof(line), " s: %.0f turns, %.1f°/s", turns, rate);
+		}
 		log.push_back(detail + line);
 	}
 	else
@@ -179,7 +321,10 @@ void MouseLookCalibration::LevelDone(double now)
 void MouseLookCalibration::NextLevel(double now)
 {
 	level++;
-	if(level >= Levels().size())
+	// Bursts need the full-stick rate; without it (full stick sped up or was uneven) skip them
+	while(level < steps.size() && steps[level].burst > 0.0 && !(full_rate > 0.0))
+		level++;
+	if(level >= steps.size())
 		FinishRun(now);
 	else
 		StartLevel(now);
@@ -187,7 +332,38 @@ void MouseLookCalibration::NextLevel(double now)
 
 void MouseLookCalibration::FinishRun(double now)
 {
+	if(quick)
+	{
+		// Short run: keep the measured curve, update how the camera speeds up
+		MouseLookCurve curve = existing;
+		double lag, ramp;
+		std::string done;
+		char buf[200];
+		if(!Speedup(&lag, &ramp))
+			done = "Quick turns couldn't be timed; nothing changed.";
+		else
+		{
+			curve.lag = lag;
+			curve.ramp = ramp;
+			has_result = true;
+			result.kind = kind;
+			result.curve = curve;
+			result.acceleration = false;
+			done = "Quick turns measured. " + SpeedupText(lag, ramp);
+		}
+		if(full_rate > 0.0 && std::fabs(full_rate / existing.MaxRate() - 1.0) > 0.15)
+		{
+			std::snprintf(buf, sizeof(buf), "\nThe camera now turns at %.0f°/s instead of %.0f°/s: forget the measurements in\nSettings > Mouse and measure again.", full_rate, existing.MaxRate());
+			done += buf;
+		}
+		ShowMessage(done, now, 10.0);
+		return;
+	}
 	MouseLookCurve curve = MouseLookCurve::Fit(stable);
+	double lag = 0.0, ramp = 0.0;
+	bool timed = kind == Kind::Look && Speedup(&lag, &ramp);
+	curve.lag = lag;
+	curve.ramp = ramp;
 	if(!curve.Valid() && accelerating)
 	{
 		ShowMessage("The game speeds the camera up while the stick is held,\nso there is no steady speed to measure. Lower its acceleration\nsetting, then press "
@@ -204,7 +380,7 @@ void MouseLookCalibration::FinishRun(double now)
 	result.kind = kind;
 	result.curve = curve;
 	result.acceleration = accelerating;
-	char buf[160];
+	char buf[200];
 	std::snprintf(buf, sizeof(buf), "%s measured: up to %.0f°/s.", KindName().c_str(), curve.MaxRate());
 	std::string done = buf;
 	if(accelerating)
@@ -213,6 +389,8 @@ void MouseLookCalibration::FinishRun(double now)
 	{
 		phase = Phase::Offer;
 		phase_start = now;
+		if(timed)
+			done += "\n" + SpeedupText(lag, ramp);
 		text = done + "\nTo measure aiming too: take out a weapon, then press " + key_calibrate + ".";
 		return;
 	}
@@ -241,13 +419,19 @@ void MouseLookCalibration::UpdateText()
 	switch(phase)
 	{
 		case Phase::Intro:
-			text = "Measuring the camera: " + KindName() + "\nStand still. Put an object at the centre of the screen\n(a compass letter works too).\n"
-				"Press " + key_calibrate + " to start.  " + key_cancel + " stops.";
+			if(quick)
+				text = "Measuring quick turns (your measurement is kept;\nShift+" + key_calibrate + " measures everything again)\nStand still. Put an object at the centre of the screen.\n"
+					"Press " + key_calibrate + " to start.  " + key_cancel + " stops.";
+			else
+				text = "Measuring the camera: " + KindName() + "\nStand still. Put an object at the centre of the screen\n(a compass letter works too).\n"
+					"Press " + key_calibrate + " to start.  " + key_cancel + " stops.";
 			break;
 		case Phase::Rest:
 		case Phase::Spin:
-			std::snprintf(buf, sizeof(buf), "%s  %zu/%zu", KindName().c_str(), level + 1, Levels().size());
+			std::snprintf(buf, sizeof(buf), "%s  %zu/%zu", KindName().c_str(), level + 1, steps.size());
 			text = buf;
+			if(steps[level].burst > 0.0)
+				text += ": short bursts";
 			if(retried && marks.empty())
 				text += "  (once more: uneven presses)";
 			text += "\nPress " + key_calibrate + " each time the object passes the centre.";
@@ -295,16 +479,22 @@ MouseLookCalibration::Output MouseLookCalibration::Tick(double now)
 		case Phase::Spin:
 		{
 			out.hold_aim = kind == Kind::Aim;
-			out.stick = Levels()[level];
+			const Step &st = steps[level];
+			if(st.burst > 0.0)
+				out.stick = std::fmod(now - phase_start, st.burst + BURST_OFF_S) < st.burst ? 1.0 : 0.0;
+			else
+				out.stick = st.stick;
 			double since = now - (marks.empty() ? phase_start : marks.back());
 			if(since >= PRESS_TIMEOUT_S)
 			{
 				char line[120];
-				std::snprintf(line, sizeof(line), "%s stick %.2f: no press for %.0f s, stopping here", KindName().c_str(), Levels()[level], PRESS_TIMEOUT_S);
+				std::snprintf(line, sizeof(line), "%s %s: no press for %.0f s, stopping here", KindName().c_str(), StepName().c_str(), PRESS_TIMEOUT_S);
 				log.push_back(line);
-				// Too slow to time: lower deflections are slower still
-				FinishRun(now);
 				out.stick = 0.0;
+				if(st.burst > 0.0)
+					NextLevel(now); // bursts can be too slow while steady deflections still work
+				else
+					FinishRun(now); // too slow to time: lower deflections are slower still
 			}
 			break;
 		}

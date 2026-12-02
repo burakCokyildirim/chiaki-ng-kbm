@@ -69,25 +69,25 @@ static void TestTranslator()
 	double sx, sy;
 
 	// Steady 50°/s to the left and 20°/s down (vertical turns at half speed)
-	t.Translate(c, 0.5, true, -50.0, 20.0, 4.0, &sx, &sy);
+	t.Translate(c, 0.5, true, 0.0, 0.0, -50.0, 20.0, 4.0, &sx, &sy);
 	NEAR(-GameRate(-sx), -50.0, 1.0);
 	NEAR(GameRate(sy) * 0.5, 20.0, 1.0);
 
 	// Standing still
-	t.Translate(c, 0.5, true, 0.0, 0.0, 4.0, &sx, &sy);
+	t.Translate(c, 0.5, true, 0.0, 0.0, 0.0, 0.0, 4.0, &sx, &sy);
 	CHECK(sx == 0.0 && sy == 0.0);
 
 	// A 90° flick within 40 ms (2250°/s) can't be turned at once: full stick until the angle is done
 	double turned = 0.0;
 	for(int i = 0; i < 10; i++)
 	{
-		t.Translate(c, 0.5, true, 2250.0, 0.0, 4.0, &sx, &sy);
+		t.Translate(c, 0.5, true, 0.0, 0.0, 2250.0, 0.0, 4.0, &sx, &sy);
 		turned += GameRate(sx) * 0.004;
 	}
 	int ticks = 0;
 	while(ticks < 1000)
 	{
-		t.Translate(c, 0.5, true, 0.0, 0.0, 4.0, &sx, &sy);
+		t.Translate(c, 0.5, true, 0.0, 0.0, 0.0, 0.0, 4.0, &sx, &sy);
 		if(sx == 0.0)
 			break;
 		turned += GameRate(sx) * 0.004;
@@ -101,11 +101,11 @@ static void TestTranslator()
 	turned = 0.0;
 	for(int i = 0; i < 2500; i++)
 	{
-		t.Translate(c, 0.5, true, 0.05, 0.0, 4.0, &sx, &sy);
+		t.Translate(c, 0.5, true, 0.0, 0.0, 0.05, 0.0, 4.0, &sx, &sy);
 		turned += GameRate(sx) * 0.004;
 	}
 	NEAR(turned, 0.5, 0.02);
-	t.Translate(c, 0.5, true, NAN, NAN, 4.0, &sx, &sy);
+	t.Translate(c, 0.5, true, 0.0, 0.0, NAN, NAN, 4.0, &sx, &sy);
 	CHECK(std::isfinite(sx) && std::isfinite(sy));
 
 	// Without catch-up the excess is dropped
@@ -113,10 +113,10 @@ static void TestTranslator()
 	turned = 0.0;
 	for(int i = 0; i < 10; i++)
 	{
-		t.Translate(c, 0.5, false, 2250.0, 0.0, 4.0, &sx, &sy);
+		t.Translate(c, 0.5, false, 0.0, 0.0, 2250.0, 0.0, 4.0, &sx, &sy);
 		turned += GameRate(sx) * 0.004;
 	}
-	t.Translate(c, 0.5, false, 0.0, 0.0, 4.0, &sx, &sy);
+	t.Translate(c, 0.5, false, 0.0, 0.0, 0.0, 0.0, 4.0, &sx, &sy);
 	CHECK(sx == 0.0);
 	NEAR(turned, 272.0 * 0.04, 0.5);
 }
@@ -134,6 +134,7 @@ static MouseLookCalibration::Result Measure(MouseLookCalibration &cal, double &n
 	*got = false;
 	double pending = -1.0;
 	int crossings = 0;
+	size_t last_step = (size_t)-1;
 	for(int step = 0; step < 200000 && cal.Driving() && !*got; step++)
 	{
 		MouseLookCalibration::Output out = cal.Tick(now);
@@ -141,7 +142,11 @@ static MouseLookCalibration::Result Measure(MouseLookCalibration &cal, double &n
 		{
 			last_stick = out.stick;
 			stick_since = now;
-			// The object is somewhere on the circle when turning starts
+		}
+		if(cal.StepIndex() != last_step)
+		{
+			last_step = cal.StepIndex();
+			// The object is somewhere on the circle when a step starts
 			next_cross = angle + 120.0;
 		}
 		angle += rate(out.stick, now - stick_since) * 0.004;
@@ -297,11 +302,255 @@ static void TestCalibration()
 	CHECK(!c3.Driving() && !c3.TakeResult(&none));
 }
 
+// A camera that speeds up towards the stick's rate with time constant `tau` and stops at once
+// ramp > 0: speeds up steadily, reaching full-stick speed after `ramp` seconds instead.
+// dead > 0: doesn't move at all until the stick has been out that long.
+struct LaggedGame
+{
+	double tau, ramp, dead, speed = 0.0, angle = 0.0, out_for = 0.0;
+	explicit LaggedGame(double t, double r = 0.0, double d = 0.0) : tau(t), ramp(r), dead(d) {}
+	void Step(double stick, double dt)
+	{
+		out_for = stick != 0.0 ? out_for + dt : 0.0;
+		double target = stick >= 0 ? GameRate(stick) : -GameRate(-stick);
+		if(out_for < dead)
+			target = 0.0;
+		if(target * speed < 0.0)
+			speed = 0.0;
+		if(std::fabs(target) <= std::fabs(speed))
+			speed = target;
+		else if(tau > 0)
+			speed += (target - speed) * (1.0 - std::exp(-dt / tau));
+		else if(ramp > 0)
+			speed += std::copysign(std::min(GameRate(1.0) / ramp * dt, std::fabs(target - speed)), target);
+		else
+			speed = target;
+		angle += speed * dt;
+	}
+};
+
+// Plays a whole measuring run against a game; returns whether a result came
+static bool MeasureGame(MouseLookCalibration &cal, LaggedGame &game, double &now, MouseLookCalibration::Result *res)
+{
+	cal.Press(now);
+	cal.Press(now);
+	size_t last_step = (size_t)-1;
+	double next = 0.0, pending = -1.0;
+	for(int i = 0; i < 600000 && cal.Driving(); i++)
+	{
+		MouseLookCalibration::Output o = cal.Tick(now);
+		if(cal.StepIndex() != last_step)
+		{
+			last_step = cal.StepIndex();
+			next = game.angle + 150.0;
+		}
+		game.Step(o.stick, 0.004);
+		now += 0.004;
+		if(game.angle >= next)
+		{
+			next += 360.0;
+			pending = now + 0.2;
+		}
+		if(pending >= 0 && now >= pending)
+		{
+			pending = -1.0;
+			cal.Press(now);
+		}
+		if(cal.TakeResult(res))
+			return true;
+	}
+	return cal.TakeResult(res);
+}
+
+static void TestLag()
+{
+	// The burst formula inverts
+	for(double tau : { 0.03, 0.1, 0.2, 0.4 })
+	{
+		double p = MouseLookCalibration::SHORT_BURST_S, q = MouseLookCalibration::BURST_OFF_S;
+		double per_burst = 272.0 * (p - tau * (1.0 - std::exp(-p / tau)));
+		NEAR(MouseLookCalibration::LagFromBursts(per_burst / (p + q), 272.0, p), tau, 0.002);
+	}
+	CHECK(MouseLookCalibration::LagFromBursts(136.0, 272.0, 0.15) == 0.0); // no loss: no lag
+
+	// Both burst lengths pick the model that produced them
+	{
+		const double q = MouseLookCalibration::BURST_OFF_S;
+		const double ps = MouseLookCalibration::SHORT_BURST_S, pl = MouseLookCalibration::LONG_BURST_S;
+		auto gradual = [&](double t, double p) { return 272.0 * (p - t * (1.0 - std::exp(-p / t))) / (p + q); };
+		auto steady = [&](double t, double p) { return 272.0 * (p <= t ? p * p / (2 * t) : p - t / 2) / (p + q); };
+		double lag, ramp;
+		CHECK(MouseLookCalibration::FitSpeedup(272.0, gradual(0.12, ps), gradual(0.12, pl), &lag, &ramp));
+		NEAR(lag, 0.12, 0.01);
+		CHECK(ramp == 0.0);
+		CHECK(MouseLookCalibration::FitSpeedup(272.0, steady(0.3, ps), steady(0.3, pl), &lag, &ramp));
+		NEAR(ramp, 0.3, 0.01);
+		CHECK(lag == 0.0);
+		// Full speed at once, or coasting on after the stick: nothing to make up for
+		CHECK(MouseLookCalibration::FitSpeedup(272.0, 136.0, 190.4, &lag, &ramp) && lag == 0.0 && ramp == 0.0);
+		CHECK(MouseLookCalibration::FitSpeedup(272.0, 150.0, 200.0, &lag, &ramp) && lag == 0.0 && ramp == 0.0);
+		// Hardly moved, or nothing timed: not measured
+		CHECK(!MouseLookCalibration::FitSpeedup(272.0, 2.0, -1.0, &lag, &ramp));
+		CHECK(!MouseLookCalibration::FitSpeedup(272.0, -1.0, -1.0, &lag, &ramp));
+	}
+
+	// Measuring a game that speeds up slowly finds its time constant and the steady curve
+	MouseLookCalibration cal;
+	double now = 500.0;
+	LaggedGame game(0.2);
+	cal.Press(now);
+	cal.Press(now);
+	size_t last_step = (size_t)-1;
+	double next = 0.0, pending = -1.0;
+	MouseLookCalibration::Result res;
+	bool got = false;
+	for(int i = 0; i < 400000 && cal.Driving() && !got; i++)
+	{
+		MouseLookCalibration::Output o = cal.Tick(now);
+		if(cal.StepIndex() != last_step)
+		{
+			last_step = cal.StepIndex();
+			next = game.angle + 150.0;
+		}
+		game.Step(o.stick, 0.004);
+		now += 0.004;
+		if(game.angle >= next)
+		{
+			next += 360.0;
+			pending = now + 0.2;
+		}
+		if(pending >= 0 && now >= pending)
+		{
+			pending = -1.0;
+			cal.Press(now);
+		}
+		got = cal.TakeResult(&res);
+	}
+	CHECK(got);
+	NEAR(res.curve.lag, 0.2, 0.05);
+	NEAR(res.curve.MaxRate(), 272.0, 272.0 * 0.04);
+	MouseLookCurve back = MouseLookCurve::Parse(res.curve.Serialize());
+	NEAR(back.lag, res.curve.lag, 1e-3);
+
+	// With the lag known, a quick 120° flick (0.2 s) ends at 120°; without it, well short
+	for(double used_lag : { res.curve.lag, 0.0 })
+	{
+		MouseLookTranslator t;
+		LaggedGame g(0.2);
+		double sx, sy;
+		for(int i = 0; i < 50; i++)
+		{
+			t.Translate(res.curve, 0.5, true, used_lag, 0.0, 600.0, 0.0, 4.0, &sx, &sy);
+			g.Step(sx, 0.004);
+		}
+		for(int i = 0; i < 500; i++)
+		{
+			t.Translate(res.curve, 0.5, true, used_lag, 0.0, 0.0, 0.0, 4.0, &sx, &sy);
+			g.Step(sx, 0.004);
+		}
+		if(used_lag > 0.0)
+			NEAR(g.angle, 120.0, 6.0);
+		else
+			CHECK(g.angle < 110.0);
+	}
+
+	// A camera that speeds up steadily (0.4 s to full speed) is recognised as such, and a quick
+	// flick then also ends where it should
+	{
+		MouseLookCalibration steady_cal;
+		LaggedGame steady_game(0.0, 0.4);
+		MouseLookCalibration::Result sr;
+		CHECK(MeasureGame(steady_cal, steady_game, now, &sr));
+		CHECK(sr.curve.lag == 0.0);
+		NEAR(sr.curve.ramp, 0.4, 0.06);
+		for(double flick : { 60.0, 120.0 })
+		{
+			MouseLookTranslator t;
+			LaggedGame g(0.0, 0.4);
+			double sx, sy;
+			for(int i = 0; i < 50; i++)
+			{
+				t.Translate(sr.curve, 0.5, true, sr.curve.lag, sr.curve.ramp, flick / 0.2, 0.0, 4.0, &sx, &sy);
+				g.Step(sx, 0.004);
+			}
+			for(int i = 0; i < 600; i++)
+			{
+				t.Translate(sr.curve, 0.5, true, sr.curve.lag, sr.curve.ramp, 0.0, 0.0, 4.0, &sx, &sy);
+				g.Step(sx, 0.004);
+			}
+			NEAR(g.angle, flick, flick * 0.08);
+		}
+	}
+
+	// Bursts too short to move a camera that waits 0.4 s: they time out, the steady steps still count
+	{
+		MouseLookCalibration slow_cal;
+		LaggedGame slow_game(0.0, 0.0, 0.4);
+		MouseLookCalibration::Result sr;
+		CHECK(MeasureGame(slow_cal, slow_game, now, &sr));
+		CHECK(sr.curve.Valid() && sr.curve.points.size() >= 4);
+		CHECK(sr.curve.lag == 0.0 && sr.curve.ramp == 0.0);
+	}
+
+	// A steady slow turn reaches the wanted speed, without overshooting
+	{
+		MouseLookTranslator t;
+		LaggedGame g(0.2);
+		double sx, sy;
+		for(int i = 0; i < 500; i++) // 2 s at 30°/s
+		{
+			t.Translate(res.curve, 0.5, true, res.curve.lag, 0.0, 30.0, 0.0, 4.0, &sx, &sy);
+			g.Step(sx, 0.004);
+		}
+		NEAR(g.angle, 60.0, 3.0);
+		NEAR(g.speed, 30.0, 3.0);
+	}
+
+	// With a look measurement, the next run only times full stick and bursts, and keeps the curve
+	MouseLookCalibration quick;
+	quick.SetExisting(res.curve);
+	LaggedGame g2(0.1);
+	quick.Press(now);
+	quick.Press(now);
+	last_step = (size_t)-1;
+	pending = -1.0;
+	got = false;
+	MouseLookCalibration::Result r2;
+	for(int i = 0; i < 400000 && quick.Driving() && !got; i++)
+	{
+		MouseLookCalibration::Output o = quick.Tick(now);
+		if(quick.StepIndex() != last_step)
+		{
+			last_step = quick.StepIndex();
+			next = g2.angle + 150.0;
+		}
+		g2.Step(o.stick, 0.004);
+		now += 0.004;
+		if(g2.angle >= next)
+		{
+			next += 360.0;
+			pending = now + 0.2;
+		}
+		if(pending >= 0 && now >= pending)
+		{
+			pending = -1.0;
+			quick.Press(now);
+		}
+		got = quick.TakeResult(&r2);
+	}
+	CHECK(got && r2.kind == MouseLookCalibration::Kind::Look);
+	NEAR(r2.curve.lag, 0.1, 0.04);
+	CHECK(r2.curve.points.size() == res.curve.points.size());
+	NEAR(r2.curve.MaxRate(), res.curve.MaxRate(), 1e-9);
+	CHECK(!quick.Driving() && quick.Text().find("Quick turns measured") != std::string::npos);
+}
+
 int main()
 {
 	TestFitAndInverse();
 	TestTranslator();
 	TestCalibration();
+	TestLag();
 	std::printf("%s\n", failed ? "FAILED" : "all ok");
 	return failed ? 1 : 0;
 }

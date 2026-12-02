@@ -113,7 +113,12 @@ static QString Summary(const QVariant &stored)
 	MouseLookCurve curve = MouseLookCurve::Parse(stored.toString().toStdString());
 	if(!curve.Valid())
 		return QString();
-	return QStringLiteral("up to %1°/s").arg(curve.MaxRate(), 0, 'f', 0);
+	QString text = QStringLiteral("up to %1°/s").arg(curve.MaxRate(), 0, 'f', 0);
+	if(curve.lag > 0.0)
+		text += QStringLiteral(", speeds up gradually (%1 s)").arg(curve.lag, 0, 'f', 2);
+	else if(curve.ramp > 0.0)
+		text += QStringLiteral(", full speed after %1 s").arg(curve.ramp, 0, 'f', 2);
+	return text;
 }
 
 QString KbmSettings::lookMeasurement() const { return Summary(settings.value("settings/mouselook_cal_look")); }

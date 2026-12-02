@@ -20,6 +20,12 @@ struct MouseLookCurve
 	double deadzone = 0.0;
 	double power = 1.0;
 	std::vector<Point> points; // ascending stick and rate
+	// How the camera speeds up from standstill, from short full-stick bursts (at most one is set):
+	// lag = time constant of a gradual speed-up, ramp = seconds of a steady speed-up to full
+	// speed. Both 0: not measured, or the game turns at full speed at once.
+	double lag = 0.0;
+	double ramp = 0.0;
+	static constexpr double MAX_SPEEDUP_S = 1.0;
 
 	bool Valid() const;
 	double MaxRate() const;
@@ -41,17 +47,22 @@ struct MouseLookCurve
 class MouseLookTranslator
 {
 	public:
-		void Reset() { debt_x = debt_y = 0.0; }
+		void Reset() { x = y = AxisState(); }
 		// want_*: wanted turn in degrees per second; vertical_ratio: vertical turn speed of the game
-		// relative to horizontal at the same deflection. Writes sticks in -1..1.
-		void Translate(const MouseLookCurve &curve, double vertical_ratio, bool catch_up,
+		// relative to horizontal at the same deflection; lag / ramp: how the camera speeds up
+		// (see MouseLookCurve). Writes sticks in -1..1.
+		void Translate(const MouseLookCurve &curve, double vertical_ratio, bool catch_up, double lag, double ramp,
 				double want_x, double want_y, double dt_ms, double *stick_x, double *stick_y);
 
 	private:
-		double debt_x = 0.0;
-		double debt_y = 0.0;
-		static double Axis(const MouseLookCurve &curve, double scale, bool catch_up,
-				double want, double dt_s, double *debt);
+		struct AxisState
+		{
+			double err = 0.0;   // degrees still to turn
+			double speed = 0.0; // what the camera is believed to turn now, degrees per second
+		};
+		AxisState x, y;
+		static double Axis(const MouseLookCurve &curve, double scale, bool catch_up, double lag, double ramp,
+				double want, double dt_s, AxisState *st);
 };
 
 #endif

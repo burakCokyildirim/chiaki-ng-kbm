@@ -27,6 +27,20 @@ class MouseLookCalibration
 		};
 
 		static const std::vector<double> &Levels();
+		// Full-stick bursts of two lengths measure how the camera speeds up from standstill
+		static constexpr double SHORT_BURST_S = 0.15;
+		static constexpr double LONG_BURST_S = 0.35;
+		static constexpr double BURST_OFF_S = 0.15;
+		// Gradual speed-up time constant from one burst length (average burst rate vs full stick)
+		static double LagFromBursts(double burst_rate, double full_rate, double on_s);
+		// Picks the speed-up model that fits both burst lengths: gradual (lag) or steady (ramp).
+		// Returns false if nothing usable was measured; true with both 0 if there is no speed-up.
+		static bool FitSpeedup(double full_rate, double rate_short, double rate_long, double *lag, double *ramp);
+
+		// A valid look measurement makes the next run a short one: only full stick and bursts,
+		// keeping the measured curve and updating its lag
+		void SetExisting(const MouseLookCurve &look) { existing = look; }
+		size_t StepIndex() const { return level; } // for tests
 
 		void SetKeyNames(const std::string &calibrate, const std::string &cancel);
 		bool Driving() const;          // the calibration owns the stick (and the mouse is ignored)
@@ -45,6 +59,17 @@ class MouseLookCalibration
 		Kind kind = Kind::Look;
 		double phase_start = 0.0;
 		double message_until = 0.0;
+		struct Step
+		{
+			double stick;
+			double burst; // seconds of each full-stick burst, 0 for a steady deflection
+		};
+		std::vector<Step> steps;
+		bool quick = false;
+		MouseLookCurve existing;
+		double full_rate = 0.0;   // measured at full stick in this run
+		double rate_short = -1.0; // average rates of the two burst lengths, -1 if not measured
+		double rate_long = -1.0;
 		size_t level = 0;
 		bool retried = false;
 		std::vector<double> marks;
@@ -61,10 +86,13 @@ class MouseLookCalibration
 		void StartLevel(double now);
 		void LevelDone(double now);
 		void NextLevel(double now);
+		bool Speedup(double *lag, double *ramp) const;
+		static std::string SpeedupText(double lag, double ramp);
 		void FinishRun(double now);
 		void ShowMessage(const std::string &message, double now, double seconds);
 		void UpdateText();
 		std::string KindName() const;
+		std::string StepName() const;
 };
 
 #endif

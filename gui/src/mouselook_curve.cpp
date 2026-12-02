@@ -69,6 +69,16 @@ std::string MouseLookCurve::Serialize() const
 	char buf[64];
 	std::snprintf(buf, sizeof(buf), "v1;dz=%.4f;p=%.4f;", deadzone, power);
 	out << buf;
+	if(lag > 0.0)
+	{
+		std::snprintf(buf, sizeof(buf), "lag=%.4f;", lag);
+		out << buf;
+	}
+	else if(ramp > 0.0)
+	{
+		std::snprintf(buf, sizeof(buf), "ramp=%.4f;", ramp);
+		out << buf;
+	}
 	for(size_t i = 0; i < points.size(); i++)
 	{
 		std::snprintf(buf, sizeof(buf), "%s%.4f:%.3f", i ? "," : "", points[i].stick, points[i].rate);
@@ -91,6 +101,13 @@ MouseLookCurve MouseLookCurve::Parse(const std::string &text)
 			curve.deadzone = std::atof(part.c_str() + 3);
 		else if(part.rfind("p=", 0) == 0)
 			curve.power = std::atof(part.c_str() + 2);
+		else if(part.rfind("lag=", 0) == 0 || part.rfind("ramp=", 0) == 0)
+		{
+			bool is_lag = part[0] == 'l';
+			double v = std::atof(part.c_str() + (is_lag ? 4 : 5));
+			v = std::isfinite(v) && v > 0.0 && v <= MAX_SPEEDUP_S ? v : 0.0;
+			(is_lag ? curve.lag : curve.ramp) = v;
+		}
 		else
 		{
 			std::istringstream pts(part);
@@ -199,39 +216,55 @@ MouseLookCurve MouseLookCurve::Fit(std::vector<Point> measured)
 	return curve;
 }
 
-double MouseLookTranslator::Axis(const MouseLookCurve &curve, double scale, bool catch_up,
-		double want, double dt_s, double *debt)
+double MouseLookTranslator::Axis(const MouseLookCurve &curve, double scale, bool catch_up, double lag, double ramp,
+		double want, double dt_s, AxisState *st)
 {
 	if(!std::isfinite(want))
 		want = 0.0;
-	if(!std::isfinite(*debt))
-		*debt = 0.0;
+	if(!std::isfinite(st->err) || !std::isfinite(st->speed))
+		*st = AxisState();
 	double max = curve.MaxRate() * scale;
-	double angle = want * dt_s + *debt;
-	double rate = angle / dt_s;
+	st->err += want * dt_s;
+	double rate = st->err / dt_s; // what would finish the remaining angle in this tick
 	if(std::fabs(rate) < MIN_RATE)
 	{
-		// Too slow for one tick: keep the angle until it adds up, so slow aiming isn't lost
-		*debt = angle;
+		// Too slow for one tick: keep the angle until it adds up, so slow aiming isn't lost.
+		// The stick is released, so the camera stops.
+		st->speed = 0.0;
 		return 0.0;
 	}
-	if(std::fabs(rate) <= max)
-		*debt = 0.0;
+	rate = std::clamp(rate, -max, max);
+	// The camera speeds up gradually (time constant `lag`) or steadily (full speed after `ramp`
+	// seconds) and slows down at once. Counting what it really turned keeps the stick out until
+	// the whole angle is done.
+	double speed = st->speed;
+	if(rate * speed < 0.0)
+		speed = 0.0; // turning the other way starts from standstill
+	if(std::fabs(rate) <= std::fabs(speed))
+		speed = rate;
+	else if(lag > 0.0)
+		speed += (rate - speed) * (1.0 - std::exp(-dt_s / lag));
+	else if(ramp > 0.0)
+		speed += std::copysign(std::min(max / ramp * dt_s, std::fabs(rate - speed)), rate);
 	else
-	{
-		rate = rate > 0 ? max : -max;
-		// Keep at most half a second of full-speed turning, so a wild swipe can't run on for long
-		double cap = std::max(60.0, max * 0.5);
-		*debt = catch_up ? std::clamp(angle - rate * dt_s, -cap, cap) : 0.0;
-	}
+		speed = rate;
+	st->speed = speed;
+	st->err -= speed * dt_s;
+	// Catch-up keeps up to a second of full-speed turning; without it, whatever the camera
+	// couldn't turn in this tick is dropped
+	double cap = std::max(90.0, max);
+	st->err = catch_up ? std::clamp(st->err, -cap, cap) : 0.0;
 	double stick = curve.Stick(std::fabs(rate) / scale);
 	return rate > 0 ? stick : -stick;
 }
 
-void MouseLookTranslator::Translate(const MouseLookCurve &curve, double vertical_ratio, bool catch_up,
+void MouseLookTranslator::Translate(const MouseLookCurve &curve, double vertical_ratio, bool catch_up, double lag, double ramp,
 		double want_x, double want_y, double dt_ms, double *stick_x, double *stick_y)
 {
 	double dt_s = std::max(dt_ms, 0.5) / 1000.0;
-	*stick_x = Axis(curve, 1.0, catch_up, want_x, dt_s, &debt_x);
-	*stick_y = Axis(curve, std::max(vertical_ratio, 0.05), catch_up, want_y, dt_s, &debt_y);
+	auto sane = [](double v) { return std::isfinite(v) && v > 0.0 ? std::min(v, MouseLookCurve::MAX_SPEEDUP_S) : 0.0; };
+	lag = sane(lag);
+	ramp = lag > 0.0 ? 0.0 : sane(ramp);
+	*stick_x = Axis(curve, 1.0, catch_up, lag, ramp, want_x, dt_s, &x);
+	*stick_y = Axis(curve, std::max(vertical_ratio, 0.05), catch_up, lag, ramp, want_y, dt_s, &y);
 }
